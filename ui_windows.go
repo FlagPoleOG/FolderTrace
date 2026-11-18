@@ -167,6 +167,7 @@ const (
 	idUnsure
 	idInUse
 	idWindows
+	idEmpty
 	idSaves
 	idRescan
 	idSave
@@ -185,6 +186,7 @@ const (
 	idDelete
 	idFeedback
 	idMoreApps
+	idLookup
 )
 
 type winRect struct{ l, t, r, b int32 }
@@ -663,11 +665,13 @@ func (u *winUI) createControls() {
 	u.addButton(idTabProg, kindSeg, "Program Files")
 	u.addButton(idLeftover, kindSeg, "Left over").on = true
 	u.addButton(idUnsure, kindSeg, "Not sure")
+	u.addButton(idEmpty, kindSeg, "Empty")
 	u.addButton(idAll, kindSeg, "Everything")
 	u.addButton(idRescan, kindSecondary, "Scan again")
 	u.addButton(idStop, kindSecondary, "Stop")
 	u.addButton(idMore, kindSecondary, "•••")
 	u.addButton(idOpen, kindPrimary, "Open folder")
+	u.addButton(idLookup, kindSecondary, "Look it up")
 	u.addButton(idDelete, kindPrimary, "Delete checked")
 	u.addButton(idRight, kindSeg, "Right")
 	u.addButton(idWrong, kindSeg, "Wrong")
@@ -734,7 +738,7 @@ func (u *winUI) layout() {
 	for _, it := range []struct {
 		id int
 		w  int32
-	}{{idLeftover, 140}, {idUnsure, 120}, {idAll, 140}} {
+	}{{idLeftover, 140}, {idUnsure, 120}, {idEmpty, 110}, {idAll, 140}} {
 		u.move(u.controls[it.id].hwnd, winRect{x, y, x + u.S(it.w) + 1, y + bh})
 		u.show(u.controls[it.id].hwnd, has)
 		x += u.S(it.w)
@@ -762,10 +766,14 @@ func (u *winUI) layout() {
 	u.move(u.controls[idRight].hwnd, winRect{colX, by, colX + half + 1, by + bh})
 	u.move(u.controls[idWrong].hwnd, winRect{colX + half, by, colX + 2*half + u.S(8), by + bh})
 	u.move(u.note, winRect{colX, by - u.S(36), colX + colW, by - u.S(8)})
+	ly := u.rcDetails.t + pad + bh + u.S(8)
+	u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + colW, ly + bh})
 	on := f != nil && !u.scanning
 	for _, id := range []int{idRight, idWrong, idOpen} {
 		u.show(u.controls[id].hwnd, on)
 	}
+	// Look it up is for the folders FolderTrace couldn't settle on its own.
+	u.show(u.controls[idLookup].hwnd, on && (f.Verdict == VerdictUnsure || !f.Identified))
 	mk, marked := Mark{}, false
 	if f != nil {
 		mk, marked = u.marks[markKey(f)]
@@ -839,6 +847,10 @@ func (u *winUI) rebuildView() {
 			}
 		case idWindows:
 			if f.Verdict != VerdictWindows {
+				continue
+			}
+		case idEmpty:
+			if f.Verdict != VerdictEmpty {
 				continue
 			}
 		}
@@ -922,6 +934,7 @@ func (u *winUI) updateCounts() {
 	}
 	set(idLeftover, "Left over", u.sum.Counts[VerdictLeftover])
 	set(idUnsure, "Not sure", u.sum.Counts[VerdictUnsure])
+	set(idEmpty, "Empty", u.sum.Counts[VerdictEmpty])
 	set(idAll, "Everything", u.sum.Folders)
 }
 
@@ -1347,7 +1360,8 @@ func (u *winUI) copyPath(s string) bool {
 	return true
 }
 
-// openLink opens one of FolderTrace's own web pages in the browser. The app
+// openLink opens a web page in the browser: FolderTrace's own pages, or a search the
+// person asked for with Look it up. The app
 // itself still never connects to the internet.
 func (u *winUI) openLink(url string) {
 	r, _, _ := procShellExecuteW.Call(u.hwnd, uintptr(unsafe.Pointer(wstr("open"))), uintptr(unsafe.Pointer(wstr(url))), 0, 0, 1)
@@ -1438,7 +1452,7 @@ func (u *winUI) setTab(id int) {
 
 func (u *winUI) setFilter(id int) {
 	u.filter = id
-	for _, other := range []int{idAll, idLeftover, idUnsure} {
+	for _, other := range []int{idAll, idLeftover, idUnsure, idEmpty} {
 		c := u.controls[other]
 		c.on = other == id
 		_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
@@ -1450,7 +1464,7 @@ func (u *winUI) onCommand(id int) {
 	switch id {
 	case 2: // Esc
 		_, _, _ = procSetWindowTextW.Call(u.search, uintptr(unsafe.Pointer(wstr(""))))
-	case idAll, idLeftover, idUnsure, idInUse, idWindows:
+	case idAll, idLeftover, idUnsure, idInUse, idWindows, idEmpty:
 		u.setFilter(id)
 	case idTabApp, idTabProg:
 		u.setTab(id)
@@ -1486,6 +1500,10 @@ func (u *winUI) onCommand(id int) {
 	case idOpen:
 		if f := u.selected(); f != nil {
 			u.openFolder(f)
+		}
+	case idLookup:
+		if f := u.selected(); f != nil {
+			u.openLink(lookupURL(f))
 		}
 	case idFeedback:
 		u.openLink(FeedbackURL)
@@ -1666,6 +1684,7 @@ func (u *winUI) showMenu() {
 	add(idSave, "Save report...")
 	if u.selected() != nil {
 		add(idCopy, "Copy folder path")
+		add(idLookup, "Look it up on the web")
 	}
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idSearchDrives, "Search all drives for programs")

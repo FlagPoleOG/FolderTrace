@@ -24,7 +24,7 @@ func marksPath(dir string) string { return filepath.Join(dir, "marks.json") }
 
 func LoadMarks(dir string) Marks {
 	m := Marks{}
-	data, err := os.ReadFile(marksPath(dir))
+	data, err := readWithBackup(marksPath(dir))
 	if err != nil {
 		return m
 	}
@@ -43,7 +43,30 @@ func SaveMarks(dir string, m Marks) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(marksPath(dir), data, 0o644)
+	return writeWithBackup(marksPath(dir), data)
+}
+
+// writeWithBackup saves a copy next to the file first, then the file itself. If the PC
+// loses power partway through, one of the two is still whole, and readWithBackup uses
+// whichever one is. Nothing is renamed or deleted.
+func writeWithBackup(path string, data []byte) error {
+	if err := os.WriteFile(path+".bak", data, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+// readWithBackup reads a file saved by writeWithBackup, falling back to the copy when the
+// file is missing or damaged.
+func readWithBackup(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err == nil && json.Valid(data) {
+		return data, nil
+	}
+	if b, berr := os.ReadFile(path + ".bak"); berr == nil && json.Valid(b) {
+		return b, nil
+	}
+	return data, err
 }
 
 func markKey(f *Folder) string { return strings.ToLower(f.Rel) }

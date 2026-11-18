@@ -462,68 +462,138 @@ func readShortcuts(inv *Inventory, roots []Root) {
 	}
 }
 
-// readRunHistory reads the list Windows keeps of programs it has run, which is how a
+// readRunHistory reads the lists Windows keeps of programs it has run, which is how a
 // portable app or a game from any launcher can still be named. It stays on this PC.
 func readRunHistory(inv *Inventory, roots []Root) {
+	for _, p := range mergeRan(muiCacheRan(), compatStoreRan(), userAssistRan()) {
+		addRan(inv, roots, p.Path, p.Friendly)
+	}
+}
+
+// muiCacheRan reads the names Windows shows for programs it has run.
+func muiCacheRan() []ranProgram {
 	k, ok := openKey(syscall.HKEY_CURRENT_USER, `Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache`, 0)
 	if !ok {
-		return
+		return nil
 	}
 	defer syscall.RegCloseKey(k)
-	seen := map[string]bool{}
+	var out []ranProgram
 	for value, friendly := range regValues(k) {
 		const suffix = ".FriendlyAppName"
-		if !strings.HasSuffix(value, suffix) {
+		if strings.HasSuffix(value, suffix) {
+			out = append(out, ranProgram{Path: strings.TrimSuffix(value, suffix), Friendly: friendly})
+		}
+	}
+	return out
+}
+
+// compatStoreRan reads the Program Compatibility Assistant's list, which keeps a path for
+// most programs that have run, even after they're uninstalled.
+func compatStoreRan() []ranProgram {
+	k, ok := openKey(syscall.HKEY_CURRENT_USER, `Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store`, 0)
+	if !ok {
+		return nil
+	}
+	defer syscall.RegCloseKey(k)
+	var out []ranProgram
+	for _, name := range regValueNames(k) {
+		if p := compatStorePath(name); p != "" {
+			out = append(out, ranProgram{Path: p})
+		}
+	}
+	return out
+}
+
+// userAssistRan reads the programs started from the Start menu, taskbar or Explorer.
+func userAssistRan() []ranProgram {
+	const base = `Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist`
+	root, ok := openKey(syscall.HKEY_CURRENT_USER, base, 0)
+	if !ok {
+		return nil
+	}
+	guids := subKeys(root)
+	syscall.RegCloseKey(root)
+	var out []ranProgram
+	for _, g := range guids {
+		k, ok := openKey(syscall.HKEY_CURRENT_USER, base+`\`+g+`\Count`, 0)
+		if !ok {
 			continue
 		}
-		target := strings.TrimSuffix(value, suffix)
-		low := strings.ToLower(target)
-		if !strings.HasSuffix(low, ".exe") || seen[low] {
-			continue
-		}
-		seen[low] = true
-		if strings.Contains(low, `\windows\`) || strings.Contains(low, `\temp\`) || strings.Contains(low, `\downloads\`) ||
-			strings.Contains(low, `\$recycle.bin\`) || strings.Contains(low, `setup`) || strings.Contains(low, `install`) {
-			continue
-		}
-		base := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
-		dir := filepath.Dir(target)
-		// An unplugged drive doesn't mean the program is gone.
-		if vol := filepath.VolumeName(target); vol != "" && !exists(vol+`\`) {
-			continue
-		}
-		lowBase := strings.ToLower(base)
-		helper := false
-		for _, h := range []string{"anticheat", "battleye", "crash", "unins", "vc_redist", "dxsetup", "bootstrap", "updater", "helper"} {
-			helper = helper || strings.Contains(lowBase, h)
-		}
-		if helper {
-			continue
-		}
-		// The name a program gives itself can be unrelated to it, so it's only trusted
-		// when it shares a word with where the program is or what the file is called.
-		name := strings.TrimSuffix(strings.TrimSpace(friendly), ".exe")
-		place := filepath.Base(dir)
-		for strings.EqualFold(place, "Win64") || strings.EqualFold(place, "bin") || strings.EqualFold(place, "Binaries") {
-			dir2 := filepath.Dir(dir)
-			if dir2 == dir {
-				break
+		for _, name := range regValueNames(k) {
+			if p := userAssistPath(rot13(name), os.Getenv); p != "" {
+				out = append(out, ranProgram{Path: p})
 			}
-			dir = dir2
-			place = filepath.Base(dir)
 		}
-		where := append(tokens(place), tokens(base)...)
-		if name == "" || genericProducts[norm(name)] || !sharesWord(tokens(name), where) {
-			name = place
+		syscall.RegCloseKey(k)
+	}
+	return out
+}
+
+// regValueNames lists a key's value names, whatever kind of data they hold.
+func regValueNames(k syscall.Handle) []string {
+	var out []string
+	for i := uint32(0); i < 20000; i++ {
+		name := make([]uint16, 2048)
+		nameLen := uint32(len(name))
+		r, _, _ := procRegEnumValueW.Call(uintptr(k), uintptr(i), uintptr(unsafe.Pointer(&name[0])), uintptr(unsafe.Pointer(&nameLen)), 0, 0, 0, 0)
+		if r == 259 { // no more items
+			break
 		}
-		if exists(target) {
-			if !tooBroad(dir, roots) {
-				inv.Apps = append(inv.Apps, App{Name: name, Source: sourceRan, Paths: []string{dir},
-					Aliases: append(folderAliases(dir), base, filepath.Base(dir))})
-			}
-		} else {
-			inv.Gone = append(inv.Gone, App{Name: name, Source: sourceRan, Aliases: []string{base, filepath.Base(dir)}})
+		if r != 0 {
+			continue
 		}
+		out = append(out, syscall.UTF16ToString(name[:nameLen]))
+	}
+	return out
+}
+
+// addRan adds one program Windows remembers running to what's installed, or to what's gone.
+func addRan(inv *Inventory, roots []Root, target, friendly string) {
+	low := strings.ToLower(target)
+	if !strings.HasSuffix(low, ".exe") {
+		return
+	}
+	if strings.Contains(low, `\windows\`) || strings.Contains(low, `\temp\`) || strings.Contains(low, `\downloads\`) ||
+		strings.Contains(low, `\$recycle.bin\`) || strings.Contains(low, `setup`) || strings.Contains(low, `install`) {
+		return
+	}
+	base := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+	dir := filepath.Dir(target)
+	// An unplugged drive doesn't mean the program is gone.
+	if vol := filepath.VolumeName(target); vol != "" && !exists(vol+`\`) {
+		return
+	}
+	lowBase := strings.ToLower(base)
+	helper := false
+	for _, h := range []string{"anticheat", "battleye", "crash", "unins", "vc_redist", "dxsetup", "bootstrap", "updater", "helper"} {
+		helper = helper || strings.Contains(lowBase, h)
+	}
+	if helper {
+		return
+	}
+	// The name a program gives itself can be unrelated to it, so it's only trusted
+	// when it shares a word with where the program is or what the file is called.
+	name := strings.TrimSuffix(strings.TrimSpace(friendly), ".exe")
+	place := filepath.Base(dir)
+	for strings.EqualFold(place, "Win64") || strings.EqualFold(place, "bin") || strings.EqualFold(place, "Binaries") {
+		dir2 := filepath.Dir(dir)
+		if dir2 == dir {
+			break
+		}
+		dir = dir2
+		place = filepath.Base(dir)
+	}
+	where := append(tokens(place), tokens(base)...)
+	if name == "" || genericProducts[norm(name)] || !sharesWord(tokens(name), where) {
+		name = place
+	}
+	if exists(target) {
+		if !tooBroad(dir, roots) {
+			inv.Apps = append(inv.Apps, App{Name: name, Source: sourceRan, Paths: []string{dir},
+				Aliases: append(folderAliases(dir), base, filepath.Base(dir))})
+		}
+	} else {
+		inv.Gone = append(inv.Gone, App{Name: name, Source: sourceRan, Aliases: []string{base, filepath.Base(dir)}})
 	}
 }
 
@@ -721,7 +791,7 @@ func LoadInventory(forceSearch bool, stop *atomic.Bool, status func(stage, curre
 	var wg sync.WaitGroup
 	for _, read := range []func(*Inventory){
 		func(i *Inventory) { readInstalledPrograms(i, roots) },
-		readSteam, readEpic, readGOG, readStoreApps, readStartMenu, readProgramFiles, readServices,
+		readSteam, readEpic, readGOG, readUbisoft, readEA, readRiot, readBattleNet, readXbox, readStoreApps, readStartMenu, readProgramFiles, readServices,
 		func(i *Inventory) { readStartup(i, roots) }, readRunning,
 		func(i *Inventory) { readShortcuts(i, roots) }, func(i *Inventory) { readRunHistory(i, roots) },
 	} {
@@ -854,6 +924,7 @@ func loadPrograms2(inv *Inventory, force bool, stop *atomic.Bool, status func(st
 // ReadProduct reads the product name stored inside a program, so a folder called
 // "abc123" can still be named if the program in it says what it is.
 func ReadProduct(f *Folder) {
+	readSigner(f)
 	for _, path := range f.Exes {
 		product, company, desc := versionStrings(path)
 		// Windows' own programs all say "Microsoft Windows Operating System", but the
@@ -863,6 +934,17 @@ func ReadProduct(f *Folder) {
 		}
 		if product != "" && !genericProducts[norm(cleanName(product))] {
 			f.Product, f.Company = product, company
+			return
+		}
+	}
+}
+
+// readSigner records the company that signed the programs inside, checking the biggest
+// programs first and then the biggest libraries.
+func readSigner(f *Folder) {
+	for _, path := range append(append([]string{}, f.Exes...), f.Dlls...) {
+		if name := signerName(path); name != "" {
+			f.Signer = name
 			return
 		}
 	}

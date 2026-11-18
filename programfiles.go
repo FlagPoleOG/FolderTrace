@@ -29,7 +29,8 @@ var windowsProgramFolders = map[string]bool{
 }
 
 // Sources that prove a program is set up to run from a folder.
-var strongSources = map[string]bool{sourceService: true, sourceInstalled: true, sourceSteam: true, sourceEpic: true, sourceGOG: true, sourceStore: true}
+var strongSources = map[string]bool{sourceService: true, sourceInstalled: true, sourceSteam: true, sourceEpic: true, sourceGOG: true, sourceStore: true,
+	sourceUbisoft: true, sourceEA: true, sourceRiot: true, sourceBattleNet: true, sourceXbox: true}
 
 func isWindowsProgramFolder(f *Folder) bool {
 	n := norm(f.Name)

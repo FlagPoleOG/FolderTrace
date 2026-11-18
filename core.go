@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,7 @@ const (
 	VerdictWindows
 	VerdictLeftover
 	VerdictUnsure
+	VerdictEmpty
 )
 
 func (v Verdict) String() string {
@@ -35,6 +37,8 @@ func (v Verdict) String() string {
 		return "Windows or shared"
 	case VerdictLeftover:
 		return "Likely leftover"
+	case VerdictEmpty:
+		return "Empty"
 	}
 	return "Not sure"
 }
@@ -96,6 +100,8 @@ type Folder struct {
 	RanSource  string   // what kind of file said so
 	Product    string
 	Company    string
+	Signer     string   // the company that digitally signed a program inside, if any
+	Dlls       []string // the biggest libraries inside, read only for their signature
 	kb         *kbEntry
 	app        *App      // what Classify matched it to, if anything
 	Related    []*Folder // folders elsewhere that belong to the same program
@@ -308,7 +314,7 @@ type exeFile struct {
 // measure reads file sizes and dates only. It doesn't open files, except to read an
 // .exe's version details later.
 func measure(f *Folder, stop *atomic.Bool) {
-	var exes []exeFile
+	var exes, dlls []exeFile
 	var dirMod time.Time
 	if i, err := os.Stat(f.Path); err == nil {
 		dirMod = i.ModTime()
@@ -355,6 +361,9 @@ func measure(f *Folder, stop *atomic.Bool) {
 		}
 		if k := clueKind(parts, base, size); k != "" && countClues(f.clueFiles, k) < clueLimit[k] {
 			f.clueFiles = append(f.clueFiles, clueFile{filepath.Join(f.Path, rel), k})
+		}
+		if ext == ".dll" {
+			dlls = append(dlls, exeFile{filepath.Join(f.Path, rel), size})
 		}
 		if ext == ".exe" {
 			skip := false
@@ -412,6 +421,10 @@ func measure(f *Folder, stop *atomic.Bool) {
 	sort.Slice(exes, func(i, j int) bool { return exes[i].size > exes[j].size })
 	for i := 0; i < len(exes) && i < 3; i++ {
 		f.Exes = append(f.Exes, exes[i].path)
+	}
+	sort.Slice(dlls, func(i, j int) bool { return dlls[i].size > dlls[j].size })
+	for i := 0; i < len(dlls) && i < 3; i++ {
+		f.Dlls = append(f.Dlls, dlls[i].path)
 	}
 }
 
@@ -672,7 +685,8 @@ const (
 
 func sourceRank(s string) int {
 	switch s {
-	case sourceInstalled, sourceSteam, sourceEpic, sourceGOG, sourceStore, sourceService:
+	case sourceInstalled, sourceSteam, sourceEpic, sourceGOG, sourceStore, sourceService,
+		sourceUbisoft, sourceEA, sourceRiot, sourceBattleNet, sourceXbox:
 		return 3
 	case sourceStartup, sourceShortcut:
 		return 2
@@ -1045,6 +1059,12 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		up.Name = base
 		m = bestMatch(&up, inv)
 	}
+	who := maker(f)
+	byCompany := madeBy(inv, who)
+	if m.app == nil && byCompany != nil && f.Product != "" && sharesWord(distinctive(tokens(cleanName(f.Product))), tokens(byCompany.Name)) {
+		// A folder of Ubisoft Connect's own signed programs belongs to Ubisoft Connect.
+		m = match{app: byCompany, score: 70, how: "same company and product"}
+	}
 	proc, running := runningMatch(f, inv)
 
 	appName := ""
@@ -1133,6 +1153,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.Why = "This folder is part of " + appName + "'s install folder."
 		case strings.HasPrefix(m.how, "alias:"):
 			f.Why = "This matches a folder or program inside " + appName + ", which is installed. Games often store data under a name like this."
+		case m.how == "same company and product":
+			f.Why = "The programs inside are made by " + cleanName(who) + ", the same company as " + appName + ", which is installed, and their names match."
 		case m.how == "same publisher":
 			f.Owner = cleanName(m.app.Publisher)
 			f.Why = "This matches the company behind " + appName + ", which is installed. Another app from the same company could also be using it."
@@ -1327,6 +1349,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		} else if p := usableProduct(f); p != "" {
 			f.Owner, f.Identified = p, true
 			evidence("Named by a program inside: " + filepath.Base(f.Exes[0]))
+		} else if who != "" {
+			f.Owner, f.Identified = cleanName(who), true
 		} else if guess = bestGuess(f); guess != "" {
 			f.Owner, f.Identified = guess, false
 			f.Guessed = true
@@ -1344,6 +1368,11 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence("No match in your installed programs, game libraries, shortcuts, or running apps")
 		hasProgram := len(f.Exes) > 0
 		switch {
+		case byCompany != nil:
+			// Another program from the same company is installed and may share this folder.
+			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
+			f.Why = "It's made by " + cleanName(who) + ", and " + cleanName(byCompany.Name) + " from the same company is installed, so it may still use this folder. " + changed
+			evidence("Same company as " + cleanName(byCompany.Name) + ", found in " + byCompany.Source)
 		case hasProgram && !stale:
 			f.Verdict, f.Confidence = VerdictUnsure, "Low"
 			f.Why = subject + " It has a program inside and changed recently, so it may be a portable app you still use. " + changed
@@ -1361,6 +1390,20 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.Why = subject + " " + changed
 		}
 	}
+	if f.Verdict == VerdictLeftover && byCompany != nil {
+		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
+		f.Why += " But " + cleanName(byCompany.Name) + ", from the same company, is installed and may still use it."
+	}
+	if f.Verdict == VerdictLeftover && f.Confidence == "High" && !stale {
+		// High means two independent signs: the evidence above, and months without use.
+		f.Confidence = "Medium"
+	}
+	if who != "" && f.Signer != "" && maker(f) == f.Signer {
+		evidence("Programs inside are digitally signed by " + f.Signer)
+	} else if who != "" {
+		evidence("Programs inside say they're made by " + who)
+	}
+	markEmpty(f, empty, days)
 	if f.Unreadable > 0 {
 		evidence(fmt.Sprintf("%d items couldn't be read, so the size may be low", f.Unreadable))
 	}
@@ -1368,6 +1411,65 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence("Possible save data: " + f.SaveHint)
 	}
 	f.Advice = advice(f)
+}
+
+// markEmpty gives a folder with nothing in it its own label. Whatever owns it, there's
+// nothing inside to lose, and removing it frees no space. Windows folders keep their own
+// label, since some of them are expected to exist even when empty.
+func markEmpty(f *Folder, empty bool, days int) {
+	if !empty || f.Loose || f.Verdict == VerdictWindows {
+		return
+	}
+	was := f.Verdict
+	f.Verdict, f.Confidence = VerdictEmpty, "High"
+	who := f.Owner
+	if !f.Identified || who == "" || who == "Unknown" {
+		who = ""
+	}
+	switch {
+	case was == VerdictInUse && who != "":
+		f.Why = "This folder is empty. " + who + " is still on this PC, so it may make the folder again if it's removed."
+	case days <= 30:
+		f.Why = "This folder is empty, but something changed it recently, so a program may make it again if it's removed."
+	default:
+		f.Why = "This folder is empty, so there's nothing inside to lose."
+	}
+	if !hasEvidence(f, "0 files inside") {
+		f.Evidence = append(f.Evidence, "0 files inside")
+	}
+}
+
+func hasEvidence(f *Folder, s string) bool {
+	for _, e := range f.Evidence {
+		if e == s {
+			return true
+		}
+	}
+	return false
+}
+
+// lookupQuery is what "Look it up" searches the web for: the folder's name and where
+// it sits in AppData, plus who made it when that's known. It never includes the full
+// path, so the Windows account name stays off the search.
+func lookupQuery(f *Folder) string {
+	parts := []string{`"` + f.Name + `"`}
+	if p := parentName(f); p != "" && !strings.EqualFold(p, f.Name) {
+		parts = append(parts, p)
+	}
+	if f.Program {
+		parts = append(parts, "Program Files folder")
+	} else {
+		parts = append(parts, "AppData", f.Root, "folder")
+	}
+	if who := maker(f); who != "" && companyKey(who) != companyKey(parentName(f)) {
+		parts = append(parts, cleanName(who))
+	}
+	return strings.Join(parts, " ")
+}
+
+// lookupURL turns lookupQuery into a DuckDuckGo search address.
+func lookupURL(f *Folder) string {
+	return "https://duckduckgo.com/?q=" + url.QueryEscape(lookupQuery(f))
 }
 
 func advice(f *Folder) string {
@@ -1379,6 +1481,8 @@ func advice(f *Folder) string {
 		return f.kb.Advice
 	}
 	switch f.Verdict {
+	case VerdictEmpty:
+		return "Removing it frees no space and loses nothing. If a program still needs it, it will usually make it again."
 	case VerdictWindows:
 		return "Leave this alone. Windows or other apps may rely on it."
 	case VerdictInUse:
@@ -1488,7 +1592,7 @@ func scanWith(targets []*Folder, classify func(*Folder, *Inventory, time.Time), 
 type Summary struct {
 	Folders, Named, Guessed int
 	Size, LeftoverSize      int64
-	Counts                  [4]int
+	Counts                  [5]int
 	Unreadable              int
 }
 
@@ -1867,6 +1971,82 @@ func findProgramPath(f *Folder, files []clueFile) (string, string) {
 }
 
 // appNamed finds an installed program with this name.
+// ---- Who made it ----
+
+// companyEndings are the parts of a company name that don't tell companies apart.
+var companyEndings = map[string]bool{"inc": true, "llc": true, "ltd": true, "limited": true, "corporation": true, "corp": true,
+	"co": true, "company": true, "gmbh": true, "ag": true, "sa": true, "srl": true, "bv": true, "pty": true, "plc": true,
+	"kk": true, "oy": true, "ab": true, "as": true, "sas": true, "spa": true, "sl": true, "the": true, "technologies": true,
+	"technology": true, "software": true, "entertainment": true, "games": true, "studios": true, "studio": true,
+	"interactive": true, "digital": true, "labs": true, "group": true, "holdings": true, "international": true}
+
+// companyKey reduces a company name to the words that identify it, so "Ubisoft
+// Entertainment SA" and "Ubisoft" compare equal.
+func companyKey(s string) string {
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) {
+		if !companyEndings[w] {
+			words = append(words, w)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// componentMakers sign parts that ship inside other companies' programs: runtimes,
+// SDKs, anti-cheat and the like. Their name on a file says nothing about who owns the
+// folder it's in.
+var componentMakers = map[string]bool{"microsoft": true, "valve": true, "epic": true, "unity": true, "nvidia": true,
+	"intel": true, "advanced micro devices": true, "amd": true, "google": true, "oracle": true, "oracle america": true,
+	"python foundation": true, "mozilla": true, "audiokinetic": true, "firelight": true, "havok": true, "battleye": true,
+	"kamu": true, "denuvo": true, "irdeto": true, "rad game tools": true, "epic tools": true, "vivox": true,
+	"discord": true, "sentry": true, "github": true, "openjs foundation": true, "node js foundation": true,
+	"electron": true, "squirrel": true, "jetbrains": true, "autodesk": true, "apple": true, "qt": true, "the qt": true,
+	"realtek semiconductor": true, "logitech": true, "digicert": true, "sectigo": true, "globalsign": true}
+
+// maker names the company behind the programs in a folder: the one that signed them
+// or, failing that, the one named in their version details. Companies whose parts ship
+// inside everyone's programs don't count.
+func maker(f *Folder) string {
+	for _, c := range []string{f.Signer, f.Company} {
+		k := companyKey(c)
+		if k == "" || componentMakers[k] || genericWords[k] {
+			continue
+		}
+		return strings.TrimSpace(c)
+	}
+	return ""
+}
+
+// madeBy finds an installed program from the same company, such as Ubisoft Connect for
+// a folder full of Ubisoft-signed files.
+func madeBy(inv *Inventory, company string) *App {
+	k := companyKey(company)
+	if k == "" {
+		return nil
+	}
+	for i := range inv.Apps {
+		a := &inv.Apps[i]
+		if a.Broken || nameOnly(a) {
+			continue
+		}
+		if companyKey(a.Publisher) == k {
+			return a
+		}
+	}
+	for i := range inv.Apps {
+		a := &inv.Apps[i]
+		if a.Broken || nameOnly(a) {
+			continue
+		}
+		if name := companyKey(a.Name); name == k || strings.HasPrefix(name, k+" ") {
+			return a
+		}
+	}
+	return nil
+}
+
 func appNamed(inv *Inventory, name string) *App {
 	want := norm(name)
 	words := tokens(name)

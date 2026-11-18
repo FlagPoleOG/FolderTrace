@@ -162,8 +162,11 @@ func TestAPersonsAppData(t *testing.T) {
 	}
 	want(t, all, `Local\Packages\Microsoft.WindowsCalculator_8wekyb3d8bbwe`, VerdictInUse, "Windows Calculator")
 	want(t, all, `Local\Packages\5319275A.WhatsAppDesktop_cv1g1gvanyjgm`, VerdictLeftover, "WhatsApp Desktop")
-	want(t, all, `Roaming\GhostFolder`, VerdictLeftover, "GhostFolder")
-	want(t, all, `Roaming\FreshEmpty`, VerdictUnsure, "FreshEmpty")
+	want(t, all, `Roaming\GhostFolder`, VerdictEmpty, "GhostFolder")
+	x = want(t, all, `Roaming\FreshEmpty`, VerdictEmpty, "FreshEmpty")
+	if !strings.Contains(x.Why, "recently") {
+		t.Error("a recently changed empty folder should say a program may make it again: " + x.Why)
+	}
 	x = want(t, all, `Roaming\Spotify`, VerdictLeftover, "Spotify")
 	if !x.Identified {
 		t.Error("Spotify should be named")
@@ -363,8 +366,9 @@ func TestMarksAndReport(t *testing.T) {
 		}
 	}
 	_ = os.WriteFile(marksPath(dir), []byte("not json"), 0o644)
+	_ = os.WriteFile(marksPath(dir)+".bak", []byte("not json"), 0o644)
 	if len(LoadMarks(dir)) != 0 {
-		t.Error("a damaged marks file should start fresh")
+		t.Error("a damaged marks file with a damaged backup should start fresh")
 	}
 }
 

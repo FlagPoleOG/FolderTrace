@@ -163,7 +163,7 @@ func programsPath(dir string) string { return filepath.Join(dir, "program-list.j
 
 func loadPrograms(dir string) programCache {
 	var c programCache
-	if data, err := os.ReadFile(programsPath(dir)); err == nil {
+	if data, err := readWithBackup(programsPath(dir)); err == nil {
 		if json.Unmarshal(data, &c) != nil {
 			return programCache{}
 		}
@@ -180,7 +180,7 @@ func savePrograms(dir string, c programCache) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(programsPath(dir), data, 0o644)
+	return writeWithBackup(programsPath(dir), data)
 }
 
 func addProgramsToInventory(inv *Inventory, kept, gone []ProgramDir) {
