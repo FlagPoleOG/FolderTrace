@@ -69,9 +69,9 @@ storage cleaner
 
 ## Links
 
-- Privacy policy URL: https://flagpoleog.github.io/foldertrace/privacy.html
-- Website: https://flagpoleog.github.io
-- Support contact: https://ko-fi.com/flagpoleog
+- Privacy policy URL: https://secondshift.software/foldertrace/privacy.html
+- Website: https://secondshift.software
+- Support contact: support@secondshift.software
 
 ## Copyright
 

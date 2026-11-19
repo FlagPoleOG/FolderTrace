@@ -41,15 +41,15 @@ go test ./...
 
 ## Feedback
 
-Found a bug or a folder with the wrong label? [Send feedback](https://flagpoleog.github.io/feedback/?app=foldertrace) or open an issue here.
+Found a bug or a folder with the wrong label? [Send feedback](https://secondshift.software/feedback/?app=foldertrace) or open an issue here.
 
 ## Privacy
 
-[FolderTrace privacy policy](https://flagpoleog.github.io/foldertrace/privacy.html)
+[FolderTrace privacy policy](https://secondshift.software/foldertrace/privacy.html)
 
 ## More from Second Shift Software
 
-FolderTrace is made by one person as [Second Shift Software](https://flagpoleog.github.io). Also check out [DropTrace](https://github.com/FlagPoleOG/DropTrace), a free internet outage logger.
+FolderTrace is made by one person as [Second Shift Software](https://secondshift.software). Also check out [DropTrace](https://github.com/FlagPoleOG/DropTrace), a free internet outage logger.
 
 ## License
 
