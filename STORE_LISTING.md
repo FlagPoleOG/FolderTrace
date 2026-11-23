@@ -18,36 +18,43 @@ Find out which program each AppData folder belongs to, and which ones are left o
 
 AppData fills up with folders from programs and games you uninstalled years ago, often under names that make no sense. FolderTrace tells you which program each folder belongs to, how sure it is, and why.
 
-It looks at what's installed, your game libraries, shortcuts, Windows' record of programs you've run, and small log and settings files, then labels every folder:
+It looks at what's installed, your game libraries, shortcuts, Windows' record of programs you've run, who signed the programs inside, and small log and settings files, then labels every folder:
 
 In use: the program is still on your PC.
 Likely leftover: nothing on your PC uses it anymore.
-Not sure: FolderTrace can't tell, so it says so instead of guessing.
+Not sure: FolderTrace can't tell, so it says so instead of guessing, and Look it up searches the folder's name for you.
+Empty: nothing inside, so removing it frees no space and loses nothing.
 Windows or shared: Windows folders and caches that you shouldn't touch. These can't be selected for removal.
 
 Every label comes with the evidence behind it, so you can decide for yourself. FolderTrace warns you when a folder may hold game saves or sign-ins, and checks Program Files too.
 
 When you're ready, check the leftovers and choose Delete checked. Folders go to the Recycle Bin, so you can put them back. Scanning never changes anything.
 
-FolderTrace is a small native Windows app. It runs entirely on your PC, never connects to the internet, and has no account, ads, or tracking.
+FolderTrace is a small native Windows app. It runs entirely on your PC and has no account, ads, or tracking. It only goes online when you click Look it up, which opens a web search for the folder's name in your browser.
 
 Made by Second Shift Software.
 
 ## Product features
 
 - Shows which program each AppData and Program Files folder belongs to
-- Labels folders In use, Likely leftover, Not sure, or Windows or shared
+- Labels folders In use, Likely leftover, Not sure, Empty, or Windows or shared
 - Explains the evidence behind every label
 - Warns about folders that may hold game saves or sign-ins
 - Recognizes game folders by their code names using your Steam library
-- Moves checked folders to the Recycle Bin, never deletes permanently
+- Reads Steam, Epic, GOG, Ubisoft Connect, EA app, Riot, Battle.net and Xbox app libraries
+- Look it up searches the web for folders it isn't sure about
+- Moves checked folders to the Recycle Bin so you can put them back
 - Mark labels Right or Wrong to keep track of what it got right
 - Save the full list as a CSV report
-- Runs offline, with no account, ads, or tracking
+- No account, ads, or tracking
 
 ## What's new in this version
 
-First release.
+Fewer "Not sure" folders. FolderTrace now also reads more of Windows' record of programs you've run, who signed the programs in a folder, and game libraries from Ubisoft Connect, the EA app, Riot, Battle.net and the Xbox app.
+New Empty label and filter for folders with nothing in them.
+New Look it up button searches the web for a folder FolderTrace isn't sure about. Only the folder's name is searched, never the full path.
+Better names for Microsoft Store apps and removed programs.
+Safer saving of your marks and program list.
 
 ## Search terms
 
