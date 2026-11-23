@@ -40,12 +40,10 @@ Made by Second Shift Software.
 - Labels folders In use, Likely leftover, Not sure, Empty, or Windows or shared
 - Explains the evidence behind every label
 - Warns about folders that may hold game saves or sign-ins
-- Recognizes game folders by their code names using your Steam library
-- Reads Steam, Epic, GOG, Ubisoft Connect, EA app, Riot, Battle.net and Xbox app libraries
+- Reads Steam, Epic, GOG, Ubisoft Connect, EA app, Riot, Battle.net and Xbox app libraries, and knows games by their code names
 - Look it up searches the web for folders it isn't sure about
 - Moves checked folders to the Recycle Bin so you can put them back
-- Mark labels Right or Wrong to keep track of what it got right
-- Save the full list as a CSV report
+- Mark labels Right or Wrong, and save the full list as a CSV report
 - No account, ads, or tracking
 
 ## What's new in this version
@@ -79,6 +77,10 @@ storage cleaner
 - Privacy policy URL: https://secondshift.software/foldertrace/privacy.html
 - Website: https://secondshift.software
 - Support contact: support@secondshift.software
+
+## runFullTrust justification (Submission options)
+
+FolderTrace is a Win32 desktop app packaged as MSIX, so it needs runFullTrust to run. It reads folder names, sizes and dates in the user's AppData and Program Files, plus the installed programs, services and game library files, to show which program owns each folder. It only removes folders the user checks and confirms, and sends them to the Recycle Bin. It has no network code; the only web access is a search link the user clicks.
 
 ## Copyright
 
