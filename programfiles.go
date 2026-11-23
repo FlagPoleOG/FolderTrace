@@ -123,9 +123,9 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 	}
 	if empty {
 		f.Owner, f.Guessed = readableName(f.Name), true
-		f.Verdict, f.Confidence = VerdictLeftover, "High"
+		f.Verdict, f.Confidence = VerdictEmpty, "High"
 		f.Why = "This folder is empty, so nothing is installed in it."
-		f.Advice = "Safe to remove. Deleting from Program Files needs administrator permission."
+		f.Advice = "Removing it frees no space and loses nothing. Deleting from Program Files needs administrator permission."
 		evidence("0 files inside")
 		return
 	}

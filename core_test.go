@@ -927,3 +927,39 @@ func TestShortNamesFromInitials(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestZeroTwoTwoFixes(t *testing.T) {
+	inv := &Inventory{Apps: []App{{Name: "ChatGPT", Source: sourceStore, Aliases: []string{"OpenAI.Codex_2p2nqsd0c76g0"}}}}
+	old := `C:\Program Files\WindowsApps\OpenAI.Codex_26.1029.7803.0_x64__2p2nqsd0c76g0\app\Codex.exe`
+	if a := storeAppFor(old, inv); a == nil || a.Name != "ChatGPT" {
+		t.Errorf("old version path should match the installed Store app: %v", a)
+	}
+	if storeAppFor(`C:\Games\Codex\app.exe`, inv) != nil {
+		t.Error("a path outside WindowsApps isn't a Store app")
+	}
+	f := &Folder{Name: "OpenAI", Rel: `Local\OpenAI`, RanFrom: old, RanSource: "settings file", Files: 3, Newest: time.Now().Add(-40 * 24 * time.Hour)}
+	Classify(f, inv, time.Now())
+	if f.Verdict != VerdictInUse {
+		t.Errorf("got %v: %s", f.Verdict, f.Why)
+	}
+	for in, want := range map[string]string{
+		"Microsoft.DirectXRuntime_8wekyb3d8bbwe":            "Direct X Runtime",
+		"Microsoft.Ink.Handwriting.en-US.1.0_8wekyb3d8bbwe": "Ink Handwriting en-US",
+		"Microsoft.NET.Native.Framework.2.2_8wekyb3d8bbwe":  "NET Native Framework",
+	} {
+		if got := packageLabel(in); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+	for s, want := range map[string]bool{"RAILLARD BAPTISTE": true, "John Smith": true, "Ubisoft Entertainment": false,
+		"Valve": false, "Bossa Games Ltd": false, "Riot Games, Inc.": false, "OpenAI OpCo, LLC": false} {
+		if personName(s) != want {
+			t.Errorf("personName(%q) = %v", s, !want)
+		}
+	}
+	pf := &Folder{Name: "Temp", Rel: `Program Files (x86)\Microsoft\Temp`, Path: t.TempDir()}
+	ClassifyProgram(pf, &Inventory{}, time.Now())
+	if pf.Verdict != VerdictEmpty {
+		t.Errorf("empty Program Files folder: got %v", pf.Verdict)
+	}
+}

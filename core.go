@@ -904,6 +904,14 @@ func tidyOwner(f *Folder) {
 	if p := parentName(f); f.Guessed && p != "" && !strings.EqualFold(f.Root, "LocalLow") && publisherName(p) && !strings.Contains(norm(owner), norm(p)) {
 		owner += " (" + p + ")"
 	}
+	// A Store package ID isn't a name: Microsoft.DirectXRuntime_8wekyb3d8bbwe.
+	if isPackageFolder(f) {
+		if i := strings.LastIndexByte(f.Name, '_'); i > 0 && i+1 < len(f.Name) {
+			if pub := strings.ToLower(f.Name[i+1:]); strings.Contains(strings.ToLower(strings.ReplaceAll(owner, " ", "")), pub) {
+				owner = packageLabel(f.Name)
+			}
+		}
+	}
 	// Windows' own packages aren't apps anyone installed or can tidy up.
 	if isPackageFolder(f) {
 		l := strings.ToLower(f.Name)
@@ -1100,6 +1108,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		}
 	}
 	// proper picks the best available name for a folder with no installed match.
+	storeApp := storeAppFor(f.RanFrom, inv)
 	proper := func() (string, bool) {
 		switch {
 		case f.kb != nil:
@@ -1211,6 +1220,18 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
 			f.Why = "Its log files show it worked for " + f.Owner + ", which is no longer on this PC, but this folder changed recently. " + changed
 		}
+	case f.RanFrom != "" && storeApp != nil:
+		// Store apps move to a new version folder on every update, so the exact path
+		// in an older settings file is gone while the app is still installed.
+		owner, known := proper()
+		if !known {
+			owner = cleanName(storeApp.Name)
+		}
+		f.app = storeApp
+		f.Owner, f.Identified = owner, true
+		f.Verdict, f.Confidence = VerdictInUse, "High"
+		f.Why = "Its " + f.RanSource + " says it ran from " + cleanName(storeApp.Name) + ", a Microsoft Store app that's still installed. The app has updated since, which is why that exact folder is gone."
+		evidence("Read from a " + f.RanSource + " in this folder")
 	case f.RanFrom != "" && exists(f.RanFrom):
 		owner, known := proper()
 		if !known {
@@ -1349,7 +1370,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		} else if p := usableProduct(f); p != "" {
 			f.Owner, f.Identified = p, true
 			evidence("Named by a program inside: " + filepath.Base(f.Exes[0]))
-		} else if who != "" {
+		} else if who != "" && !personName(who) {
 			f.Owner, f.Identified = cleanName(who), true
 		} else if guess = bestGuess(f); guess != "" {
 			f.Owner, f.Identified = guess, false
@@ -1448,6 +1469,57 @@ func hasEvidence(f *Folder, s string) bool {
 	return false
 }
 
+var windowsAppsRE = regexp.MustCompile(`(?i)\\windowsapps\\([^\\_]+)_[^\\]*_([a-z0-9]{13})(\\|$)`)
+
+// storeAppFor finds the installed Store app a WindowsApps path belongs to, whatever
+// version folder the path names.
+func storeAppFor(path string, inv *Inventory) *App {
+	m := windowsAppsRE.FindStringSubmatch(path)
+	if m == nil || inv == nil {
+		return nil
+	}
+	family := strings.ToLower(m[1] + "_" + m[2])
+	for i := range inv.Apps {
+		a := &inv.Apps[i]
+		if a.Source != sourceStore {
+			continue
+		}
+		for _, al := range a.Aliases {
+			if strings.ToLower(al) == family {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
+var companyWords = map[string]bool{"inc": true, "llc": true, "ltd": true, "limited": true, "gmbh": true, "corp": true,
+	"corporation": true, "co": true, "company": true, "studio": true, "studios": true, "games": true, "game": true,
+	"software": true, "technologies": true, "technology": true, "labs": true, "lab": true, "entertainment": true,
+	"interactive": true, "srl": true, "sa": true, "ab": true, "oy": true, "as": true, "bv": true, "pty": true,
+	"kk": true, "plc": true, "group": true, "media": true, "digital": true, "systems": true, "apps": true,
+	"development": true, "productions": true, "publishing": true, "foundation": true, "project": true, "team": true}
+
+// personName spots a signature made out to one developer, such as RAILLARD BAPTISTE.
+// A person's name says who signed the files, not what the folder is.
+func personName(s string) bool {
+	words := strings.FieldsFunc(cleanName(s), func(r rune) bool { return r == ' ' || r == ',' || r == '.' })
+	if len(words) < 2 || len(words) > 3 {
+		return false
+	}
+	for _, w := range words {
+		if companyWords[strings.ToLower(w)] {
+			return false
+		}
+		for _, r := range w {
+			if !unicode.IsLetter(r) && r != '-' && r != '\'' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // lookupQuery is what "Look it up" searches the web for: the folder's name and where
 // it sits in AppData, plus who made it when that's known. It never includes the full
 // path, so the Windows account name stays off the search.
@@ -1506,6 +1578,29 @@ func advice(f *Folder) string {
 		return "Leave this for now. It may hold game saves, so back it up before you remove it."
 	}
 	return "Leave this for now. Open it and see if you recognize anything inside."
+}
+
+// packageLabel names a package that isn't installed from its ID alone:
+// Microsoft.Ink.Handwriting.en-US.1.0_8wekyb3d8bbwe -> Ink Handwriting en-US.
+func packageLabel(id string) string {
+	if i := strings.IndexByte(id, '_'); i > 0 {
+		id = id[:i]
+	}
+	parts := strings.Split(id, ".")
+	if len(parts) > 1 {
+		parts = parts[1:] // the publisher
+	}
+	var keep []string
+	for _, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") == "" {
+			continue
+		}
+		keep = append(keep, friendlyPackage(p))
+	}
+	if len(keep) == 0 {
+		return friendlyPackage(id)
+	}
+	return strings.Join(keep, " ")
 }
 
 // friendlyPackage turns a package ID into a readable name:
