@@ -416,6 +416,7 @@ func measure(f *Folder, stop *atomic.Bool) {
 		f.Newest = dirMod
 	}
 	f.RanFrom, f.RanSource = findProgramPath(f, f.clueFiles)
+	f.RanFrom = singleSlashes(f.RanFrom)
 	f.UsedBy = programsInLogs(f, f.clueFiles)
 	f.clueFiles = nil
 	sort.Slice(exes, func(i, j int) bool { return exes[i].size > exes[j].size })
@@ -1469,7 +1470,56 @@ func hasEvidence(f *Folder, s string) bool {
 	return false
 }
 
-var windowsAppsRE = regexp.MustCompile(`(?i)\\windowsapps\\([^\\_]+)_[^\\]*_([a-z0-9]{13})(\\|$)`)
+var windowsAppsRE = regexp.MustCompile(`(?i)\\+windowsapps\\+([^\\_]+)_[^\\]*_([a-z0-9]{13})(\\|$)`)
+
+// nameGoneApps gives every run-history record of a removed program the best name any
+// of them has. Sources are read at the same time, so which record comes first changes
+// from scan to scan: Forza Horizon 6 one time, ForzaHorizon6 the next.
+func nameGoneApps(inv *Inventory) {
+	best := map[string]string{}
+	score := func(name, base string) int {
+		switch {
+		case strings.Contains(name, " "):
+			return 2
+		case !strings.EqualFold(name, base):
+			return 1
+		}
+		return 0
+	}
+	key := func(a App) string {
+		if len(a.Aliases) == 0 {
+			return ""
+		}
+		return strings.ToLower(a.Aliases[0])
+	}
+	for _, a := range inv.Gone {
+		k := key(a)
+		if k == "" {
+			continue
+		}
+		if cur, ok := best[k]; !ok || score(a.Name, k) > score(cur, k) || (score(a.Name, k) == score(cur, k) && a.Name < cur) {
+			best[k] = a.Name
+		}
+	}
+	for i := range inv.Gone {
+		if n, ok := best[key(inv.Gone[i])]; ok {
+			inv.Gone[i].Name = n
+		}
+	}
+}
+
+// singleSlashes undoes the doubled backslashes some settings files write, keeping a
+// network path's leading pair.
+func singleSlashes(p string) string {
+	lead := ""
+	if strings.HasPrefix(p, `\\`) {
+		lead, p = `\\`, p[2:]
+	}
+	for strings.Contains(p, `\\`) {
+		p = strings.ReplaceAll(p, `\\`, `\`)
+	}
+	return lead + p
+}
 
 // storeAppFor finds the installed Store app a WindowsApps path belongs to, whatever
 // version folder the path names.

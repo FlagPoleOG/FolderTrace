@@ -815,6 +815,7 @@ func LoadInventory(forceSearch bool, stop *atomic.Bool, status func(stage, curre
 		}(read)
 	}
 	wg.Wait()
+	nameGoneApps(inv)
 	inv.Steam = loadSteamIndex()
 	loadPrograms2(inv, forceSearch, stop, status)
 	return inv

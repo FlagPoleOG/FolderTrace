@@ -963,3 +963,24 @@ func TestZeroTwoTwoFixes(t *testing.T) {
 		t.Errorf("empty Program Files folder: got %v", pf.Verdict)
 	}
 }
+
+func TestStorePathsAndGoneNames(t *testing.T) {
+	inv := &Inventory{Apps: []App{{Name: "ChatGPT", Source: sourceStore, Aliases: []string{"OpenAI.Codex_2p2nqsd0c76g0"}}}}
+	doubled := `C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1029.7803.0_x64__2p2nqsd0c76g0\\app\\resources\`
+	if storeAppFor(doubled, inv) == nil {
+		t.Error("doubled backslashes from a settings file should still match")
+	}
+	if got := singleSlashes(doubled); got != `C:\Program Files\WindowsApps\OpenAI.Codex_26.1029.7803.0_x64__2p2nqsd0c76g0\app\resources\` {
+		t.Errorf("got %q", got)
+	}
+	if got := singleSlashes(`\\server\share`); got != `\\server\share` {
+		t.Errorf("network path: got %q", got)
+	}
+	gone := &Inventory{Gone: []App{{Name: "ForzaHorizon6", Aliases: []string{"ForzaHorizon6"}}, {Name: "Forza Horizon 6", Aliases: []string{"forzahorizon6"}}}}
+	nameGoneApps(gone)
+	for _, g := range gone.Gone {
+		if g.Name != "Forza Horizon 6" {
+			t.Errorf("got %q", g.Name)
+		}
+	}
+}
