@@ -1,12 +1,23 @@
 package main
 
-var Version = "0.2.2"
+import "strings"
 
-// FolderTrace's two web links. Both open in the browser from the "..." menu.
+var Version = "0.2.3"
+
+// Links FolderTrace opens when the person picks them. The app itself sends nothing.
 const (
-	FeedbackURL = "https://secondshift.software/feedback/?app=foldertrace"
-	MoreAppsURL = "https://secondshift.software"
+	MoreAppsURL  = "https://secondshift.software"
+	StoreID      = "9NG4J9PKM2WC"
+	ReviewURL    = "ms-windows-store://review/?ProductId=" + StoreID
+	SupportEmail = "support@secondshift.software"
 )
+
+// FeedbackMailto opens a new email to support with the app and version in the subject.
+// Nothing else goes in it: no folder names, no paths.
+func FeedbackMailto() string {
+	subject := "FolderTrace " + Version + " feedback"
+	return "mailto:" + SupportEmail + "?subject=" + strings.ReplaceAll(subject, " ", "%20")
+}
 
 func main() {
 	runUI()

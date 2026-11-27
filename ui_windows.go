@@ -185,6 +185,7 @@ const (
 	idMore
 	idDelete
 	idFeedback
+	idRate
 	idMoreApps
 	idLookup
 )
@@ -1365,8 +1366,31 @@ func (u *winUI) copyPath(s string) bool {
 // itself still never connects to the internet.
 func (u *winUI) openLink(url string) {
 	r, _, _ := procShellExecuteW.Call(u.hwnd, uintptr(unsafe.Pointer(wstr("open"))), uintptr(unsafe.Pointer(wstr(url))), 0, 0, 1)
-	if r <= 32 {
+	if r > 32 {
+		return
+	}
+	switch {
+	case strings.HasPrefix(url, "mailto:"):
+		u.setMsg("Windows couldn't open an email app. You can write to "+SupportEmail+".", true)
+	case strings.HasPrefix(url, "ms-windows-store:"):
+		u.setMsg("Windows couldn't open the Microsoft Store. You can rate FolderTrace on its Store page.", true)
+	default:
 		u.setMsg("Windows couldn't open your browser. The page is "+url, true)
+	}
+}
+
+// askForReviewOnce shows the one-time Rate it / Send feedback / Not now box. It runs
+// after every successful cleanup but only ever shows once, and it records that before
+// opening so nothing can make it come back.
+func (u *winUI) askForReviewOnce() {
+	if !ReviewPromptDue(u.dataDir) || !MarkReviewPromptShown(u.dataDir) {
+		return
+	}
+	switch askReview(u.hwnd) {
+	case reviewRate:
+		u.openLink(ReviewURL)
+	case reviewFeedback:
+		u.openLink(FeedbackMailto())
 	}
 }
 
@@ -1506,7 +1530,9 @@ func (u *winUI) onCommand(id int) {
 			u.openLink(lookupURL(f))
 		}
 	case idFeedback:
-		u.openLink(FeedbackURL)
+		u.openLink(FeedbackMailto())
+	case idRate:
+		u.openLink(ReviewURL)
 	case idMoreApps:
 		u.openLink(MoreAppsURL)
 	case idCopy:
@@ -1666,6 +1692,9 @@ func (u *winUI) deleteChecked() {
 			noun = "folder"
 		}
 		u.setMsg(fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", len(gone), noun, FormatSize(freed)), false)
+		if len(gone) > 0 {
+			u.askForReviewOnce()
+		}
 	default:
 		u.setMsg(fmt.Sprintf("Moved %d to the Recycle Bin. %d couldn't be removed, maybe because a program is using them: %s", len(gone), len(failed), strings.Join(failed, ", ")), true)
 	}
@@ -1689,6 +1718,7 @@ func (u *winUI) showMenu() {
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idSearchDrives, "Search all drives for programs")
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
+	add(idRate, "Rate && review FolderTrace")
 	add(idFeedback, "Send feedback")
 	add(idMoreApps, "More from Second Shift Software")
 	var rc winRect
