@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -229,6 +230,12 @@ func TestSourceHasNoWayToDelete(t *testing.T) {
 			// The one way to remove something: the Recycle Bin, never a permanent delete.
 			if !strings.Contains(string(data), "fFlags: fofAllowUndo") {
 				t.Error("recycle_windows.go must always use the Recycle Bin")
+			}
+			// It checks the Recycle Bin can take a folder first, and checks what Windows reported.
+			for _, need := range []string{"recycleBinRefusal(path, size)", "NukeOnDelete", "op.fAnyAborted", "ret != 0"} {
+				if !strings.Contains(string(data), need) {
+					t.Errorf("recycle_windows.go lost its %s check", need)
+				}
 			}
 			data = []byte(strings.ReplaceAll(string(data), "SHFileOperation", ""))
 		}
@@ -1005,5 +1012,119 @@ func TestReviewPromptOnlyOnce(t *testing.T) {
 	}
 	if ReviewURL != "ms-windows-store://review/?ProductId=9NG4J9PKM2WC" {
 		t.Errorf("got %q", ReviewURL)
+	}
+}
+
+func TestUseMarks(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "llama-server.exe")
+	if err := os.WriteFile(exe, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mk := func() *Folder {
+		return &Folder{Name: "llama.cpp", Rel: `Local\llama.cpp`, Path: dir, Exes: []string{exe},
+			Verdict: VerdictUnsure, Confidence: "Low", Why: "No match.", Newest: now.Add(-3 * 24 * time.Hour)}
+	}
+	f := mk()
+	marks := UseMarks{markKey(f): NewUseMark(f, now)}
+	ApplyUseMarks([]*Folder{f}, marks, now)
+	if !f.UserSaid || f.Verdict != VerdictInUse {
+		t.Fatalf("mark should make it In use: %v %s", f.Verdict, f.Why)
+	}
+	// Applying again doesn't stack, and taking the mark back restores the scan's label.
+	ApplyUseMarks([]*Folder{f}, marks, now)
+	ApplyUseMarks([]*Folder{f}, UseMarks{}, now)
+	if f.UserSaid || f.Verdict != VerdictUnsure || f.Why != "No match." {
+		t.Errorf("undo should restore the label: %v %q", f.Verdict, f.Why)
+	}
+	// The program is gone: the mark lapses with a reason.
+	g := mk()
+	gone := UseMarks{markKey(g): {Since: "2026-11-27", Programs: []string{filepath.Join(dir, "missing.exe")}}}
+	ApplyUseMarks([]*Folder{g}, gone, now)
+	if g.UserSaid || g.UserLapsed == "" || !strings.Contains(g.Why, "program that was in it is gone") {
+		t.Errorf("got %v %q", g.UserSaid, g.Why)
+	}
+	// Untouched for over 6 months since the mark: lapses. A recent mark doesn't, yet.
+	h := mk()
+	h.Newest = now.Add(-300 * 24 * time.Hour)
+	ApplyUseMarks([]*Folder{h}, UseMarks{markKey(h): {Since: "2026-01-02"}}, now)
+	if h.UserSaid || !strings.Contains(h.Why, "nothing has changed in it since") {
+		t.Errorf("idle mark should lapse: %q", h.Why)
+	}
+	ApplyUseMarks([]*Folder{h}, UseMarks{markKey(h): {Since: "2026-11-20"}}, now)
+	if !h.UserSaid {
+		t.Error("a mark from last week should still hold")
+	}
+	// Windows folders can't be marked.
+	w := &Folder{Name: "Temp", Rel: `Local\Temp`, Verdict: VerdictWindows}
+	ApplyUseMarks([]*Folder{w}, UseMarks{markKey(w): {Since: "2026-11-27"}}, now)
+	if w.UserSaid {
+		t.Error("Windows folders stay Windows")
+	}
+	// Saved and loaded.
+	if err := SaveUseMarks(dir, marks); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadUseMarks(dir); got[markKey(f)].Since != "2026-11-27" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestStartupTasksAndRunningNames(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "AppData", "Local", "llama.cpp")
+	if err := os.MkdirAll(filepath.Join(app, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "Start-LlamaServer.ps1")
+	if err := os.WriteFile(script, []byte("$root = '"+app+"'\n& \"$root\\bin\\llama-server.exe\" -m x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	xml := `<?xml version="1.0" encoding="UTF-16"?><Task><Settings><Enabled>true</Enabled></Settings><Actions><Exec>` +
+		`<Command>powershell.exe</Command><Arguments>-NoProfile -File "` + script + `"</Arguments></Exec></Actions></Task>`
+	// Task Scheduler writes UTF-16 with a byte order mark.
+	u := utf16.Encode([]rune(xml))
+	b := []byte{0xFF, 0xFE}
+	for _, r := range u {
+		b = append(b, byte(r), byte(r>>8))
+	}
+	cmds, args := parseTask(decodeText(b))
+	if len(cmds) != 1 || cmds[0] != "powershell.exe" || scriptIn(args[0]) != script {
+		t.Fatalf("got %q %q", cmds, args)
+	}
+	sb, _ := os.ReadFile(script)
+	isDir := func(p string) (bool, bool) {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return false, false
+		}
+		return fi.IsDir(), true
+	}
+	found := false
+	for _, d := range existingDirs(string(sb), isDir) {
+		if strings.EqualFold(d, app) || strings.HasPrefix(strings.ToLower(d), strings.ToLower(app)) {
+			found = true
+		}
+	}
+	if !found && filepath.Separator == '\\' {
+		t.Errorf("the script's folder wasn't found: %v", existingDirs(string(sb), isDir))
+	}
+	if c, _ := parseTask(`<Task><Settings><Enabled>false</Enabled></Settings><Actions><Exec><Command>x.exe</Command></Exec></Actions></Task>`); c != nil {
+		t.Error("a turned-off task shouldn't count")
+	}
+	if got := winSWExecutable(`<service><executable>%BASE%\llama-server.exe</executable></service>`); !strings.HasSuffix(got, `llama-server.exe`) {
+		t.Errorf("got %q", got)
+	}
+	// A running program whose location Windows hides still matches by its file name.
+	f := &Folder{Name: "llama.cpp", Path: app, exeNames: map[string]bool{"llama-server.exe": true, "node.exe": true}}
+	if _, ok := runningMatch(f, &Inventory{Running: []Process{{Name: "llama-server.exe"}}}); !ok {
+		t.Error("llama-server.exe is running and is in this folder")
+	}
+	if _, ok := runningMatch(f, &Inventory{Running: []Process{{Name: "node.exe"}}}); ok {
+		t.Error("node.exe is too common to tie to one folder")
+	}
+	if _, ok := runningMatch(f, &Inventory{Running: []Process{{Name: "llama-server.exe", Path: `D:\other\llama-server.exe`}}}); ok {
+		t.Error("a copy running from somewhere else isn't this folder's")
 	}
 }

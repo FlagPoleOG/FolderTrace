@@ -178,3 +178,37 @@ func MarkReviewPromptShown(dir string) bool {
 	}
 	return os.WriteFile(reviewPromptPath(dir), []byte("Asked on "+time.Now().Format("2006-01-02")+"\n"), 0o644) == nil
 }
+
+// ---- "I use this" marks ----
+
+// UseMark records that the person said they use a folder, and what FolderTrace could see
+// at the time, so it can tell later if that stopped being true.
+type UseMark struct {
+	Since    string   `json:"since"`              // the day it was marked, 2006-01-02
+	Programs []string `json:"programs,omitempty"` // program files inside it then
+}
+
+type UseMarks map[string]UseMark
+
+func useMarksPath(dir string) string { return filepath.Join(dir, "in-use.json") }
+
+func LoadUseMarks(dir string) UseMarks {
+	m := UseMarks{}
+	data, err := readWithBackup(useMarksPath(dir))
+	if err != nil || json.Unmarshal(data, &m) != nil || m == nil {
+		return UseMarks{}
+	}
+	return m
+}
+
+// SaveUseMarks writes only to FolderTrace's own folder.
+func SaveUseMarks(dir string, m UseMarks) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeWithBackup(useMarksPath(dir), data)
+}

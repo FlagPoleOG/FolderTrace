@@ -701,16 +701,122 @@ func readServices(inv *Inventory) {
 			continue
 		}
 		image, display := regString(sk, "ImagePath"), regString(sk, "DisplayName")
+		// NSSM keeps the program it really runs under Parameters.
+		real := ""
+		if pk, ok := openKey(sk, "Parameters", 0); ok {
+			real = regString(pk, "Application")
+			_ = syscall.RegCloseKey(pk)
+		}
 		_ = syscall.RegCloseKey(sk)
 		d := exeDir(image)
-		if d == "" || !strings.Contains(strings.ToLower(d), `\program files`) {
-			continue
+		if d == "" {
+			continue // Windows' own services, and drivers
 		}
 		if display == "" || strings.HasPrefix(display, "@") {
 			display = name
 		}
-		inv.Apps = append(inv.Apps, App{Name: display, Source: sourceService, Paths: []string{d}})
+		var paths []string
+		if exe := strings.Trim(exeOnly(image), `"`); exe != "" && exists(exe) {
+			paths = append(paths, d)
+			// WinSW reads the program it runs from an .xml beside itself.
+			if b, err := os.ReadFile(strings.TrimSuffix(exe, filepath.Ext(exe)) + ".xml"); err == nil && len(b) < 64<<10 {
+				if w := exeDir(`"` + winSWExecutable(decodeText(b)) + `"`); w != "" {
+					paths = append(paths, w)
+				}
+			}
+		}
+		if r := exeDir(`"` + expandPercent(real) + `"`); real != "" && r != "" && exists(r) {
+			paths = append(paths, r)
+		}
+		if len(paths) > 0 {
+			inv.Apps = append(inv.Apps, App{Name: display, Source: sourceService, Paths: paths})
+		}
 	}
+}
+
+// exeOnly cuts a command line down to the program it starts.
+func exeOnly(s string) string {
+	s = strings.TrimSpace(expandPercent(s))
+	if strings.HasPrefix(s, `"`) {
+		if i := strings.Index(s[1:], `"`); i > 0 {
+			return s[1 : i+1]
+		}
+	}
+	if i := strings.Index(strings.ToLower(s), ".exe"); i > 0 {
+		return s[:i+4]
+	}
+	return ""
+}
+
+// readTasks reads the scheduled tasks this account can see, for programs and scripts
+// started at boot or sign-in. A task that runs powershell or another script host is
+// followed into its script, so a server started that way is still tied to its folder.
+func readTasks(inv *Inventory) {
+	root := filepath.Join(os.Getenv("SystemRoot"), "System32", "Tasks")
+	roots := AppDataRoots()
+	isDir := func(p string) (bool, bool) {
+		if fi, err := os.Stat(p); err == nil {
+			return fi.IsDir(), true
+		}
+		return false, false
+	}
+	hosts := map[string]bool{"powershell.exe": true, "pwsh.exe": true, "cmd.exe": true, "wscript.exe": true,
+		"cscript.exe": true, "python.exe": true, "pythonw.exe": true, "py.exe": true, "node.exe": true}
+	count := 0
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if count > 2000 {
+				return
+			}
+			p := filepath.Join(dir, e.Name())
+			if e.IsDir() {
+				if depth < 4 && !strings.EqualFold(e.Name(), "Microsoft") {
+					walk(p, depth+1)
+				}
+				continue
+			}
+			count++
+			b, err := os.ReadFile(p)
+			if err != nil || len(b) > 256<<10 {
+				continue
+			}
+			cmds, args := parseTask(decodeText(b))
+			var paths []string
+			for i, c := range cmds {
+				exe := strings.Trim(c, `"`)
+				if hosts[strings.ToLower(filepath.Base(exe))] {
+					text := args[i]
+					if sc := scriptIn(args[i]); sc != "" {
+						if !filepath.IsAbs(sc) {
+							continue
+						}
+						if sb, err := os.ReadFile(sc); err == nil && len(sb) < 256<<10 {
+							text += "\n" + decodeText(sb)
+						}
+					}
+					paths = append(paths, existingDirs(text, isDir)...)
+				} else if d := exeDir(`"` + exe + `"`); d != "" {
+					paths = append(paths, d)
+					paths = append(paths, existingDirs(args[i], isDir)...)
+				}
+			}
+			var keep []string
+			for _, d := range paths {
+				if !tooBroad(d, roots) {
+					keep = append(keep, d)
+				}
+			}
+			if len(keep) > 0 {
+				inv.Apps = append(inv.Apps, App{Name: e.Name(), Source: sourceTask, Paths: keep})
+			}
+		}
+	}
+	walk(root, 0)
 }
 
 func readStartup(inv *Inventory, roots []Root) {
@@ -766,14 +872,18 @@ func readRunning(inv *Inventory) {
 			_ = syscall.CloseHandle(syscall.Handle(h))
 		}
 		// FolderTrace itself shouldn't make the folder it was run from look in use.
-		if self, err := os.Executable(); err == nil && strings.EqualFold(self, path) {
-			path = ""
+		self, _ := os.Executable()
+		windows := path != "" && strings.Contains(strings.ToLower(path), `\windows\`)
+		if path == "" {
+			// A protected Windows process hides its location; its name is still Windows'.
+			_, err := os.Stat(filepath.Join(os.Getenv("SystemRoot"), "System32", name))
+			windows = err == nil
 		}
-		if path != "" && strings.Contains(strings.ToLower(path), `\windows\`) {
-			path = ""
-		}
+		windows = windows || strings.EqualFold(self, path) || strings.EqualFold(filepath.Base(self), name)
+		// Keep programs whose location Windows won't share too, such as ones started at
+		// boot by a task. They're matched by the program's own name only.
 		key := strings.ToLower(name + "|" + path)
-		if !seen[key] && path != "" {
+		if !seen[key] && !windows && e.pid > 4 {
 			seen[key] = true
 			inv.Running = append(inv.Running, Process{Name: name, Path: path})
 		}
@@ -791,7 +901,7 @@ func LoadInventory(forceSearch bool, stop *atomic.Bool, status func(stage, curre
 	var wg sync.WaitGroup
 	for _, read := range []func(*Inventory){
 		func(i *Inventory) { readInstalledPrograms(i, roots) },
-		readSteam, readEpic, readGOG, readUbisoft, readEA, readRiot, readBattleNet, readXbox, readStoreApps, readStartMenu, readProgramFiles, readServices,
+		readSteam, readEpic, readGOG, readUbisoft, readEA, readRiot, readBattleNet, readXbox, readStoreApps, readStartMenu, readProgramFiles, readServices, readTasks,
 		func(i *Inventory) { readStartup(i, roots) }, readRunning,
 		func(i *Inventory) { readShortcuts(i, roots) }, func(i *Inventory) { readRunHistory(i, roots) },
 	} {

@@ -186,6 +186,7 @@ const (
 	idDelete
 	idFeedback
 	idRate
+	idUseThis
 	idMoreApps
 	idLookup
 )
@@ -394,6 +395,7 @@ type winUI struct {
 
 	dataDir string
 	marks   Marks
+	uses    UseMarks  // folders the person said they use
 	all     []*Folder // the folders on the tab being shown
 	allApp  []*Folder
 	allProg []*Folder
@@ -440,6 +442,7 @@ func runUI() {
 	u := &winUI{checked: map[string]bool{}, controls: map[int]*control{}, byHwnd: map[uintptr]*control{}, filter: idLeftover, tab: idTabApp, sortCol: colSize, dpi: 96, now: time.Now()}
 	u.dataDir = DataDir()
 	u.marks = LoadMarks(u.dataDir)
+	u.uses = LoadUseMarks(u.dataDir)
 	theUI = u
 	icc := initCommon{size: 8, icc: 0x1 | 0x4000}
 	_, _, _ = procInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
@@ -673,6 +676,7 @@ func (u *winUI) createControls() {
 	u.addButton(idMore, kindSecondary, "•••")
 	u.addButton(idOpen, kindPrimary, "Open folder")
 	u.addButton(idLookup, kindSecondary, "Look it up")
+	u.addButton(idUseThis, kindSeg, "I use this")
 	u.addButton(idDelete, kindPrimary, "Delete checked")
 	u.addButton(idRight, kindSeg, "Right")
 	u.addButton(idWrong, kindSeg, "Wrong")
@@ -768,13 +772,31 @@ func (u *winUI) layout() {
 	u.move(u.controls[idWrong].hwnd, winRect{colX + half, by, colX + 2*half + u.S(8), by + bh})
 	u.move(u.note, winRect{colX, by - u.S(36), colX + colW, by - u.S(8)})
 	ly := u.rcDetails.t + pad + bh + u.S(8)
-	u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + colW, ly + bh})
 	on := f != nil && !u.scanning
 	for _, id := range []int{idRight, idWrong, idOpen} {
 		u.show(u.controls[id].hwnd, on)
 	}
-	// Look it up is for the folders FolderTrace couldn't settle on its own.
-	u.show(u.controls[idLookup].hwnd, on && (f.Verdict == VerdictUnsure || !f.Identified))
+	// Look it up is for the folders FolderTrace couldn't settle on its own. I use this
+	// is for anything the person knows better about, and for taking that back.
+	lookup := on && (f.Verdict == VerdictUnsure || !f.Identified)
+	useThis := on && f.Verdict != VerdictWindows && (f.Verdict != VerdictInUse || f.UserSaid)
+	switch {
+	case lookup && useThis:
+		u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + half + 1, ly + bh})
+		u.move(u.controls[idUseThis].hwnd, winRect{colX + half + u.S(8), ly, colX + colW, ly + bh})
+	default:
+		u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + colW, ly + bh})
+		u.move(u.controls[idUseThis].hwnd, winRect{colX, ly, colX + colW, ly + bh})
+	}
+	u.show(u.controls[idLookup].hwnd, lookup)
+	u.show(u.controls[idUseThis].hwnd, useThis)
+	if f != nil {
+		c := u.controls[idUseThis]
+		if c.on != f.UserSaid {
+			c.on = f.UserSaid
+			_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
+		}
+	}
 	mk, marked := Mark{}, false
 	if f != nil {
 		mk, marked = u.marks[markKey(f)]
@@ -1024,6 +1046,8 @@ func (u *winUI) finishScan() {
 		u.msg, u.msgErr = "FolderTrace couldn't find any AppData folders to read.", true
 	}
 	u.allApp, u.allProg = result, progs
+	ApplyUseMarks(u.allApp, u.uses, u.now)
+	ApplyUseMarks(u.allProg, u.uses, u.now)
 	u.checked = map[string]bool{}
 	u.all = result
 	if u.tab == idTabProg {
@@ -1224,6 +1248,9 @@ func (u *winUI) paintDetails(dc uintptr) {
 	}
 	u.text(dc, head, u.fBold, t.ink, winRect{in.l, y, in.r - u.S(180), y + u.S(22)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	status := fmt.Sprintf("%s · %s confidence", f.Verdict, strings.ToLower(f.Confidence))
+	if f.UserSaid {
+		status = "In use · you said so"
+	}
 	u.text(dc, status, u.fBold, u.verdictColor(f.Verdict), winRect{in.r - u.S(280), y, in.r, y + u.S(22)}, dtRight|dtVCenter|dtSingleLine)
 	y += u.S(22)
 	files := "files"
@@ -1377,6 +1404,30 @@ func (u *winUI) openLink(url string) {
 	default:
 		u.setMsg("Windows couldn't open your browser. The page is "+url, true)
 	}
+}
+
+// toggleUseThis marks the selected folder as one the person uses, or takes that back.
+func (u *winUI) toggleUseThis() {
+	f := u.selected()
+	if f == nil || f.Verdict == VerdictWindows {
+		return
+	}
+	key := markKey(f)
+	if f.UserSaid {
+		delete(u.uses, key)
+	} else {
+		u.uses[key] = NewUseMark(f, u.now)
+	}
+	if err := SaveUseMarks(u.dataDir, u.uses); err != nil {
+		u.setMsg("Your mark couldn't be saved: "+err.Error(), true)
+	}
+	ApplyUseMarks([]*Folder{f}, u.uses, u.now)
+	if f.UserSaid {
+		delete(u.checked, f.Path)
+	}
+	u.updateCounts()
+	u.rebuildView()
+	u.afterToggle()
 }
 
 // askForReviewOnce shows the one-time Rate it / Send feedback / Not now box. It runs
@@ -1533,6 +1584,8 @@ func (u *winUI) onCommand(id int) {
 		u.openLink(FeedbackMailto())
 	case idRate:
 		u.openLink(ReviewURL)
+	case idUseThis:
+		u.toggleUseThis()
 	case idMoreApps:
 		u.openLink(MoreAppsURL)
 	case idCopy:
@@ -1656,16 +1709,26 @@ func (u *winUI) deleteChecked() {
 	if r != 1 { // OK
 		return
 	}
-	var failed []string
+	var failed, refused []string
 	var freed int64
+	canceled := false
 	gone := map[*Folder]bool{}
 	for _, f := range picked {
-		if recycle(u.hwnd, f.Path) {
+		res, why := recycle(u.hwnd, f.Path, f.Size)
+		switch res {
+		case recycled:
 			gone[f] = true
 			freed += f.Size
 			delete(u.checked, f.Path)
-		} else {
+		case recycleRefused:
+			refused = append(refused, f.Rel+" ("+why+")")
+		case recycleCanceled:
+			canceled = true
+		default:
 			failed = append(failed, f.Rel)
+		}
+		if canceled {
+			break
 		}
 	}
 	keep := func(list []*Folder) []*Folder {
@@ -1685,18 +1748,28 @@ func (u *winUI) deleteChecked() {
 	u.updateCounts()
 	u.rebuildView()
 	u.afterToggle()
-	switch {
-	case len(failed) == 0:
-		noun := "folders"
-		if len(gone) == 1 {
-			noun = "folder"
-		}
-		u.setMsg(fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", len(gone), noun, FormatSize(freed)), false)
+	noun := "folders"
+	if len(gone) == 1 {
+		noun = "folder"
+	}
+	msg := fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", len(gone), noun, FormatSize(freed))
+	var problems []string
+	if canceled {
+		problems = append(problems, "You stopped it, so the rest were left alone.")
+	}
+	if len(refused) > 0 {
+		problems = append(problems, "Left alone because they can't go to the Recycle Bin, and FolderTrace never deletes permanently: "+strings.Join(refused, ", ")+".")
+	}
+	if len(failed) > 0 {
+		problems = append(problems, fmt.Sprintf("%d couldn't be removed, maybe because a program is using them: %s.", len(failed), strings.Join(failed, ", ")))
+	}
+	if len(problems) == 0 {
+		u.setMsg(msg, false)
 		if len(gone) > 0 {
 			u.askForReviewOnce()
 		}
-	default:
-		u.setMsg(fmt.Sprintf("Moved %d to the Recycle Bin. %d couldn't be removed, maybe because a program is using them: %s", len(gone), len(failed), strings.Join(failed, ", ")), true)
+	} else {
+		u.setMsg(msg+" "+strings.Join(problems, " "), true)
 	}
 }
 
@@ -1744,6 +1817,9 @@ func (u *winUI) cellText(f *Folder, col int) string {
 	case colOwner:
 		return f.Owner
 	case colStatus:
+		if f.UserSaid {
+			return "In use (you said)"
+		}
 		return f.Verdict.String()
 	case colSize:
 		return FormatSize(f.Size)

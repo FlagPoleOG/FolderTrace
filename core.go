@@ -93,6 +93,7 @@ type Folder struct {
 	ProgBytes  int64
 	ConfBytes  int64
 	Exes       []string
+	exeNames   map[string]bool // every program file's name in the folder, lowercase
 	clueFiles  []clueFile
 	GameShaped bool     // has Unreal's Saved folder or Unity's Player.log
 	RanFrom    string   // where a file in this folder says the program ran from
@@ -106,6 +107,9 @@ type Folder struct {
 	app        *App      // what Classify matched it to, if anything
 	Related    []*Folder // folders elsewhere that belong to the same program
 	Program    bool      // a Program Files folder, not an AppData one
+	UserSaid   bool      // In use because the person said so
+	UserLapsed string    // why an "I use this" mark no longer holds, if it doesn't
+	before     *label    // the scan's own label, kept while a mark changes it
 }
 
 // Contains is a short summary of what's inside, biggest first.
@@ -373,6 +377,10 @@ func measure(f *Folder, stop *atomic.Bool) {
 			if !skip {
 				exes = append(exes, exeFile{filepath.Join(f.Path, rel), size})
 			}
+			if f.exeNames == nil {
+				f.exeNames = map[string]bool{}
+			}
+			f.exeNames[base] = true
 		}
 	}
 	if f.Loose {
@@ -680,6 +688,7 @@ const (
 	sourceStartup   = "your startup programs"
 	sourceShortcut  = "a shortcut on your Desktop or Start menu"
 	sourceRan       = "programs Windows remembers you running"
+	sourceTask      = "your scheduled tasks"
 	sourceDisk      = "a program folder on your drives"
 	sourceService   = "your Windows services"
 )
@@ -999,8 +1008,24 @@ func runningMatch(f *Folder, inv *Inventory) (Process, bool) {
 		if !f.Loose && len(name) >= 4 && !genericWords[name] && norm(strings.TrimSuffix(strings.ToLower(p.Name), ".exe")) == name {
 			return p, true
 		}
+		// Windows wouldn't say where it runs from, but a program with the same,
+		// distinctive file name is inside this folder.
+		if !f.Loose && p.Path == "" && f.exeNames[strings.ToLower(p.Name)] && distinctiveExe(p.Name) {
+			return p, true
+		}
 	}
 	return Process{}, false
+}
+
+// Program file names too common to tie a running program to one folder.
+var commonExeNames = map[string]bool{"node": true, "python": true, "pythonw": true, "java": true, "javaw": true,
+	"electron": true, "dotnet": true, "powershell": true, "pwsh": true, "cmd": true, "conhost": true, "app": true,
+	"launcher": true, "game": true, "main": true, "server": true, "client": true, "service": true, "start": true,
+	"run": true, "unitycrashhandler64": true, "crashreporter": true}
+
+func distinctiveExe(name string) bool {
+	n := strings.ToLower(strings.TrimSuffix(strings.ToLower(name), ".exe"))
+	return len(n) >= 5 && !commonExeNames[n]
 }
 
 // Classify fills in who a folder probably belongs to and what that means.
@@ -2218,3 +2243,77 @@ func exists(path string) bool {
 
 // driveConnected reports whether a path's drive is plugged in. It's set per platform.
 var driveConnected = func(string) bool { return true }
+
+// ---- "I use this" marks ----
+
+type label struct {
+	verdict                 Verdict
+	confidence, why, advice string
+	evidence                []string
+}
+
+// UseMarkStale is how long a marked folder can sit untouched before FolderTrace stops
+// taking the mark at its word.
+const UseMarkStale = 180 * 24 * time.Hour
+
+// NewUseMark records what can be checked later: the day, and the programs inside.
+func NewUseMark(f *Folder, now time.Time) UseMark {
+	return UseMark{Since: now.Format("2006-01-02"), Programs: append([]string(nil), f.Exes...)}
+}
+
+// useMarkLapsed says why a mark no longer holds, or "" if it still does.
+func useMarkLapsed(f *Folder, m UseMark, now time.Time, exists func(string) bool) string {
+	since, err := time.Parse("2006-01-02", m.Since)
+	if err != nil {
+		return ""
+	}
+	if len(m.Programs) > 0 {
+		gone := true
+		for _, p := range m.Programs {
+			if exists(p) {
+				gone = false
+			}
+		}
+		if gone {
+			return "the program that was in it is gone"
+		}
+	}
+	if !f.Newest.IsZero() && now.Sub(f.Newest) > UseMarkStale && now.Sub(since) > UseMarkStale {
+		return "nothing has changed in it since " + f.Newest.Format("January 2006")
+	}
+	return ""
+}
+
+// ApplyUseMarks puts the person's "I use this" marks on top of the scan's labels. A mark
+// holds while the folder's programs are still there and something keeps using it.
+// Once that stops, the scan's own label comes back with a note saying why.
+func ApplyUseMarks(folders []*Folder, m UseMarks, now time.Time) {
+	for _, f := range folders {
+		if f.before != nil {
+			b := f.before
+			f.Verdict, f.Confidence, f.Why, f.Advice, f.Evidence = b.verdict, b.confidence, b.why, b.advice, b.evidence
+			f.before = nil
+		}
+		f.UserSaid, f.UserLapsed = false, ""
+		mk, ok := m[markKey(f)]
+		if !ok || f.Verdict == VerdictWindows {
+			continue
+		}
+		f.before = &label{f.Verdict, f.Confidence, f.Why, f.Advice, append([]string(nil), f.Evidence...)}
+		day := mk.Since
+		if t, err := time.Parse("2006-01-02", mk.Since); err == nil {
+			day = t.Format("Jan 2, 2006")
+		}
+		if why := useMarkLapsed(f, mk, now, exists); why != "" {
+			f.UserLapsed = why
+			f.Why = "You marked this in use on " + day + ", but " + why + ". " + f.Why
+			f.Evidence = append([]string{"Your \"I use this\" mark from " + day + " no longer holds"}, f.Evidence...)
+			continue
+		}
+		f.UserSaid = true
+		f.Verdict, f.Confidence = VerdictInUse, "High"
+		f.Why = "You marked this in use on " + day + ". FolderTrace keeps it that way while the programs in it are still there and something keeps using it."
+		f.Advice = "Keep this. Press I use this again if you stop using it."
+		f.Evidence = append([]string{"You said you use this"}, f.Evidence...)
+	}
+}
