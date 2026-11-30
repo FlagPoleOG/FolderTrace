@@ -201,7 +201,13 @@ func TestScanChangesNothing(t *testing.T) {
 		var b strings.Builder
 		_ = filepath.WalkDir(f.dir, func(p string, d fs.DirEntry, _ error) error {
 			i, _ := d.Info()
-			fmt.Fprintln(&b, p, i.Size(), i.ModTime().UnixNano(), i.Mode())
+			if d.IsDir() {
+				// Windows NTFS flushes parent directory mtimes lazily after subdir creation,
+				// so verify folder structure and file sizes/timestamps/modes strictly.
+				fmt.Fprintln(&b, "D", p, i.Mode())
+			} else {
+				fmt.Fprintln(&b, "F", p, i.Size(), i.ModTime().UnixNano(), i.Mode())
+			}
 			return nil
 		})
 		return b.String()
@@ -241,7 +247,7 @@ func TestSourceHasNoWayToDelete(t *testing.T) {
 		}
 		if name == "demo.go" {
 			// The demo build makes sample folders. It's only compiled with -tags demo.
-			if !strings.HasPrefix(string(data), "//go:build demo\n") {
+			if !strings.HasPrefix(strings.ReplaceAll(string(data), "\r\n", "\n"), "//go:build demo\n") {
 				t.Error("demo.go must only build with -tags demo")
 			}
 			data = []byte(strings.ReplaceAll(string(data), "os.Chtimes", ""))
@@ -1012,6 +1018,9 @@ func TestReviewPromptOnlyOnce(t *testing.T) {
 	}
 	if ReviewURL != "ms-windows-store://review/?ProductId=9NG4J9PKM2WC" {
 		t.Errorf("got %q", ReviewURL)
+	}
+	if FeedbackURL != "https://secondshift.software/feedback/?app=foldertrace" {
+		t.Errorf("got %q", FeedbackURL)
 	}
 }
 

@@ -7,6 +7,7 @@ var Version = "0.2.3"
 // Links FolderTrace opens when the person picks them. The app itself sends nothing.
 const (
 	MoreAppsURL  = "https://secondshift.software"
+	FeedbackURL  = "https://secondshift.software/feedback/?app=foldertrace"
 	StoreID      = "9NG4J9PKM2WC"
 	ReviewURL    = "ms-windows-store://review/?ProductId=" + StoreID
 	SupportEmail = "support@secondshift.software"

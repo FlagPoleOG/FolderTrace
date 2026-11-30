@@ -755,7 +755,7 @@ func (u *winUI) layout() {
 	u.move(u.controls[idDelete].hwnd, winRect{u.width - m - sw - u.S(10) - dw, y, u.width - m - sw - u.S(10), y + bh})
 	u.show(u.controls[idDelete].hwnd, !u.scanning && len(u.checked) > 0)
 	// Details and list
-	detailsH := u.S(176)
+	detailsH := u.S(196)
 	u.rcDetails = winRect{m, u.height - detailsH - m, u.width - m, u.height - m}
 	u.rcList = winRect{m, y + bh + u.S(10), u.width - m, u.rcDetails.t - u.S(12)}
 	u.move(u.list, u.rcList)
@@ -770,7 +770,7 @@ func (u *winUI) layout() {
 	by := u.rcDetails.b - pad - bh
 	u.move(u.controls[idRight].hwnd, winRect{colX, by, colX + half + 1, by + bh})
 	u.move(u.controls[idWrong].hwnd, winRect{colX + half, by, colX + 2*half + u.S(8), by + bh})
-	u.move(u.note, winRect{colX, by - u.S(36), colX + colW, by - u.S(8)})
+	u.move(u.note, winRect{colX, by - u.S(34), colX + colW, by - u.S(6)})
 	ly := u.rcDetails.t + pad + bh + u.S(8)
 	on := f != nil && !u.scanning
 	for _, id := range []int{idRight, idWrong, idOpen} {
@@ -1246,12 +1246,12 @@ func (u *winUI) paintDetails(dc uintptr) {
 	} else if !f.Identified {
 		head = "Unknown owner"
 	}
-	u.text(dc, head, u.fBold, t.ink, winRect{in.l, y, in.r - u.S(180), y + u.S(22)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	u.text(dc, head, u.fBold, t.ink, winRect{in.l, y, in.r - u.S(260), y + u.S(22)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	status := fmt.Sprintf("%s · %s confidence", f.Verdict, strings.ToLower(f.Confidence))
 	if f.UserSaid {
 		status = "In use · you said so"
 	}
-	u.text(dc, status, u.fBold, u.verdictColor(f.Verdict), winRect{in.r - u.S(280), y, in.r, y + u.S(22)}, dtRight|dtVCenter|dtSingleLine)
+	u.text(dc, status, u.fBold, u.verdictColor(f.Verdict), winRect{in.r - u.S(252), y, in.r, y + u.S(22)}, dtRight|dtVCenter|dtSingleLine)
 	y += u.S(22)
 	files := "files"
 	if f.Files == 1 {
@@ -1260,14 +1260,22 @@ func (u *winUI) paintDetails(dc uintptr) {
 	u.text(dc, fmt.Sprintf("%s in %s %s · %s · %s", FormatSize(f.Size), commas(f.Files), files, f.Contains(), f.Path), u.fSmall, t.muted,
 		winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
 	y += u.S(24)
-	y += u.wrapped(dc, f.Why, u.fBody, t.ink, winRect{in.l, y, in.r, in.b}) + u.S(4)
-	y += u.wrapped(dc, f.Advice, u.fBold, t.ink, winRect{in.l, y, in.r, in.b}) + u.S(4)
-	if rel := RelatedText(f, u.now); rel != "" && y+u.S(18) <= in.b-msgH {
+	bodyBottom := in.b - msgH
+	if y < bodyBottom {
+		y += u.wrapped(dc, f.Why, u.fBody, t.ink, winRect{in.l, y, in.r, bodyBottom}) + u.S(4)
+	}
+	if y < bodyBottom {
+		y += u.wrapped(dc, f.Advice, u.fBold, t.ink, winRect{in.l, y, in.r, bodyBottom}) + u.S(4)
+	}
+	if rel := RelatedText(f, u.now); rel != "" && y+u.S(18) <= bodyBottom {
 		u.text(dc, rel, u.fSmall, t.ink, winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		y += u.S(20)
 	}
 	colX := r.r - pad - colW
-	u.text(dc, "Is this label right?", u.fSmall, t.muted, winRect{colX, r.b - pad - u.S(34) - u.S(22), colX + colW, r.b - pad - u.S(34) - u.S(2)}, dtLeft|dtVCenter|dtSingleLine)
+	mk, marked := u.marks[markKey(f)]
+	if !marked || mk.Right {
+		u.text(dc, "Is this label right?", u.fSmall, t.muted, winRect{colX, r.b - pad - u.S(34) - u.S(22), colX + colW, r.b - pad - u.S(34) - u.S(2)}, dtLeft|dtVCenter|dtSingleLine)
+	}
 }
 
 func (u *winUI) drawButton(di *drawItemStruct) {
@@ -1418,9 +1426,7 @@ func (u *winUI) toggleUseThis() {
 	} else {
 		u.uses[key] = NewUseMark(f, u.now)
 	}
-	if err := SaveUseMarks(u.dataDir, u.uses); err != nil {
-		u.setMsg("Your mark couldn't be saved: "+err.Error(), true)
-	}
+	saveErr := SaveUseMarks(u.dataDir, u.uses)
 	ApplyUseMarks([]*Folder{f}, u.uses, u.now)
 	if f.UserSaid {
 		delete(u.checked, f.Path)
@@ -1428,6 +1434,30 @@ func (u *winUI) toggleUseThis() {
 	u.updateCounts()
 	u.rebuildView()
 	u.afterToggle()
+	if saveErr != nil {
+		u.setMsg("Your mark couldn't be saved: "+saveErr.Error(), true)
+	} else if f.UserSaid && u.selected() != f {
+		label := f.Owner
+		if !f.Identified {
+			label = f.Rel
+		}
+		u.setMsg("Marked \""+label+"\" as In use. You'll find it under Everything.", false)
+	}
+}
+
+func (u *winUI) sendFeedback() {
+	switch askFeedback(u.hwnd) {
+	case feedbackWeb:
+		u.openLink(FeedbackURL)
+	case feedbackCopyEmail:
+		if u.copyPath(SupportEmail) {
+			u.setMsg("Copied "+SupportEmail+". Paste it into your email app.", false)
+		} else {
+			u.setMsg("Couldn't copy "+SupportEmail+". Another app may be using the clipboard.", true)
+		}
+	case feedbackMailApp:
+		u.openLink(FeedbackMailto())
+	}
 }
 
 // askForReviewOnce shows the one-time Rate it / Send feedback / Not now box. It runs
@@ -1441,7 +1471,7 @@ func (u *winUI) askForReviewOnce() {
 	case reviewRate:
 		u.openLink(ReviewURL)
 	case reviewFeedback:
-		u.openLink(FeedbackMailto())
+		u.sendFeedback()
 	}
 }
 
@@ -1581,7 +1611,7 @@ func (u *winUI) onCommand(id int) {
 			u.openLink(lookupURL(f))
 		}
 	case idFeedback:
-		u.openLink(FeedbackMailto())
+		u.sendFeedback()
 	case idRate:
 		u.openLink(ReviewURL)
 	case idUseThis:

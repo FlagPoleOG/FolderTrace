@@ -32,7 +32,7 @@ When you're ready, check the leftovers and choose Delete checked. Folders go to 
 
 FolderTrace is a small native Windows app. It runs entirely on your PC and has no account, ads, or tracking. It only goes online when you click Look it up, which opens a web search for the folder's name in your browser.
 
-Made by Second Shift Software.
+More from Second Shift Software: DropTrace (free internet outage logger) and DropTrace Pro at secondshift.software.
 
 ## Product features
 
@@ -48,11 +48,10 @@ Made by Second Shift Software.
 
 ## What's new in this version
 
-Fewer "Not sure" folders. FolderTrace now also reads more of Windows' record of programs you've run, who signed the programs in a folder, and game libraries from Ubisoft Connect, the EA app, Riot, Battle.net and the Xbox app.
-New Empty label and filter for folders with nothing in them.
-New Look it up button searches the web for a folder FolderTrace isn't sure about. Only the folder's name is searched, never the full path.
-Better names for Microsoft Store apps and removed programs.
-Safer saving of your marks and program list.
+New "I use this" button lets you mark a folder as in use, and clears itself later if the program is removed or the folder sits untouched for 6 months.
+Better detection for programs started by scheduled tasks, startup scripts, and Windows services.
+Safer Recycle Bin checks: skips removal if the Recycle Bin is turned off or too small, and stops if you cancel mid-way.
+Added Rate & review and an improved Send feedback option in the menu.
 
 ## Search terms
 
