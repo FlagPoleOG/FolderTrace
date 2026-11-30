@@ -49,9 +49,10 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 ## What's new in this version
 
 New "I use this" button lets you mark a folder as in use, and clears itself later if the program is removed or the folder sits untouched for 6 months.
-Better detection for programs started by scheduled tasks, startup scripts, and Windows services.
+Inside-the-folder size breakdown shows how much of each folder is cache and logs, programs, or settings, plus a running total of space freed so far.
+Fewer "Not sure" folders: now reads scheduled tasks, startup scripts, all Windows services, user-installed Programs folders, and tools on your PATH.
+Added a Light / Dark / Match Windows theme switch, Rate & review, and an improved Send feedback menu.
 Safer Recycle Bin checks: skips removal if the Recycle Bin is turned off or too small, and stops if you cancel mid-way.
-Added Rate & review and an improved Send feedback option in the menu.
 
 ## Search terms
 

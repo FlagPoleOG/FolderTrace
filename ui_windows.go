@@ -189,6 +189,9 @@ const (
 	idUseThis
 	idMoreApps
 	idLookup
+	idThemeAuto
+	idThemeLight
+	idThemeDark
 )
 
 type winRect struct{ l, t, r, b int32 }
@@ -393,10 +396,12 @@ type winUI struct {
 
 	rcStats, rcList, rcDetails winRect
 
-	dataDir string
-	marks   Marks
-	uses    UseMarks  // folders the person said they use
-	all     []*Folder // the folders on the tab being shown
+	dataDir  string
+	marks    Marks
+	uses     UseMarks // folders the person said they use
+	stats    Stats
+	settings Settings
+	all      []*Folder // the folders on the tab being shown
 	allApp  []*Folder
 	allProg []*Folder
 	checked map[string]bool // paths the person picked to remove
@@ -443,6 +448,8 @@ func runUI() {
 	u.dataDir = DataDir()
 	u.marks = LoadMarks(u.dataDir)
 	u.uses = LoadUseMarks(u.dataDir)
+	u.stats = LoadStats(u.dataDir)
+	u.settings = LoadSettings(u.dataDir)
 	theUI = u
 	icc := initCommon{size: 8, icc: 0x1 | 0x4000}
 	_, _, _ = procInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
@@ -502,8 +509,15 @@ func runUI() {
 }
 
 func (u *winUI) loadTheme() {
+	dark := systemUsesDark()
+	switch u.settings.Theme {
+	case "dark":
+		dark = true
+	case "light":
+		dark = false
+	}
 	u.theme = lightTheme
-	if systemUsesDark() {
+	if dark {
 		u.theme = darkTheme
 	}
 	if u.bgBrush != 0 {
@@ -512,6 +526,29 @@ func (u *winUI) loadTheme() {
 	}
 	u.bgBrush, _, _ = procCreateSolidBrush.Call(colorRef(u.theme.bg))
 	u.editBrush, _, _ = procCreateSolidBrush.Call(colorRef(u.theme.panel))
+}
+
+func (u *winUI) applyTheme() {
+	u.loadTheme()
+	u.applyTitleBar()
+	u.applyListTheme()
+	for _, c := range u.controls {
+		_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
+	}
+	for _, h := range []uintptr{u.search, u.note, u.list} {
+		if h != 0 {
+			_, _, _ = procInvalidateRect.Call(h, 0, 1)
+		}
+	}
+	u.invalidateAll()
+}
+
+func (u *winUI) setThemeMode(mode string) {
+	u.settings.Theme = mode
+	if err := SaveSettings(u.dataDir, u.settings); err != nil {
+		u.setMsg("Theme preference couldn't be saved: "+err.Error(), true)
+	}
+	u.applyTheme()
 }
 
 func (u *winUI) applyTitleBar() {
@@ -755,7 +792,7 @@ func (u *winUI) layout() {
 	u.move(u.controls[idDelete].hwnd, winRect{u.width - m - sw - u.S(10) - dw, y, u.width - m - sw - u.S(10), y + bh})
 	u.show(u.controls[idDelete].hwnd, !u.scanning && len(u.checked) > 0)
 	// Details and list
-	detailsH := u.S(196)
+	detailsH := u.S(212)
 	u.rcDetails = winRect{m, u.height - detailsH - m, u.width - m, u.height - m}
 	u.rcList = winRect{m, y + bh + u.S(10), u.width - m, u.rcDetails.t - u.S(12)}
 	u.move(u.list, u.rcList)
@@ -1140,6 +1177,13 @@ func (u *winUI) paintStats(dc uintptr) {
 			big = fmt.Sprintf("%s in %s looks left over", FormatSize(s.LeftoverSize), where)
 			sub = fmt.Sprintf("%d of %d folders. Read why before removing anything.", s.Counts[VerdictLeftover], s.Folders)
 		}
+		if u.stats.CleanedCount > 0 {
+			noun := "folders"
+			if u.stats.CleanedCount == 1 {
+				noun = "folder"
+			}
+			sub += fmt.Sprintf("   Freed so far: %s (%d %s).", FormatSize(u.stats.CleanedBytes), u.stats.CleanedCount, noun)
+		}
 		if right, total := MarkScore(u.all, u.marks); total > 0 {
 			sub += fmt.Sprintf("   Your check: %d of %d right.", right, total)
 		}
@@ -1259,7 +1303,13 @@ func (u *winUI) paintDetails(dc uintptr) {
 	}
 	u.text(dc, fmt.Sprintf("%s in %s %s · %s · %s", FormatSize(f.Size), commas(f.Files), files, f.Contains(), f.Path), u.fSmall, t.muted,
 		winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
-	y += u.S(24)
+	y += u.S(20)
+	if bd := f.Breakdown(); bd != "" {
+		u.text(dc, "Inside: "+bd, u.fSmall, t.muted, winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		y += u.S(20)
+	} else {
+		y += u.S(4)
+	}
 	bodyBottom := in.b - msgH
 	if y < bodyBottom {
 		y += u.wrapped(dc, f.Why, u.fBody, t.ink, winRect{in.l, y, in.r, bodyBottom}) + u.S(4)
@@ -1618,6 +1668,12 @@ func (u *winUI) onCommand(id int) {
 		u.toggleUseThis()
 	case idMoreApps:
 		u.openLink(MoreAppsURL)
+	case idThemeAuto:
+		u.setThemeMode("auto")
+	case idThemeLight:
+		u.setThemeMode("light")
+	case idThemeDark:
+		u.setThemeMode("dark")
 	case idCopy:
 		if f := u.selected(); f != nil {
 			if u.copyPath(f.Path) {
@@ -1793,6 +1849,10 @@ func (u *winUI) deleteChecked() {
 	if len(failed) > 0 {
 		problems = append(problems, fmt.Sprintf("%d couldn't be removed, maybe because a program is using them: %s.", len(failed), strings.Join(failed, ", ")))
 	}
+	if len(gone) > 0 {
+		u.stats, _ = AddCleanup(u.dataDir, freed, len(gone))
+		u.invalidateAll()
+	}
 	if len(problems) == 0 {
 		u.setMsg(msg, false)
 		if len(gone) > 0 {
@@ -1813,6 +1873,13 @@ func (u *winUI) showMenu() {
 	add := func(id int, text string) {
 		_, _, _ = procAppendMenuW.Call(menu, 0, uintptr(id), uintptr(unsafe.Pointer(wstr(text))))
 	}
+	addCheck := func(id int, text string, on bool) {
+		flags := uintptr(0)
+		if on {
+			flags = 0x8 // MF_CHECKED
+		}
+		_, _, _ = procAppendMenuW.Call(menu, flags, uintptr(id), uintptr(unsafe.Pointer(wstr(text))))
+	}
 	add(idSave, "Save report...")
 	if u.selected() != nil {
 		add(idCopy, "Copy folder path")
@@ -1820,6 +1887,14 @@ func (u *winUI) showMenu() {
 	}
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idSearchDrives, "Search all drives for programs")
+	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
+	mode := u.settings.Theme
+	if mode != "light" && mode != "dark" {
+		mode = "auto"
+	}
+	addCheck(idThemeAuto, "Theme: Match Windows", mode == "auto")
+	addCheck(idThemeLight, "Theme: Light", mode == "light")
+	addCheck(idThemeDark, "Theme: Dark", mode == "dark")
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idRate, "Rate && review FolderTrace")
 	add(idFeedback, "Send feedback")
@@ -1996,13 +2071,7 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmSettingChange:
 		if lParam != 0 && syscall.UTF16ToString((*[64]uint16)(ptr(lParam))[:]) == "ImmersiveColorSet" {
-			u.loadTheme()
-			u.applyTitleBar()
-			u.applyListTheme()
-			for _, c := range u.controls {
-				_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
-			}
-			u.invalidateAll()
+			u.applyTheme()
 		}
 	case wmScanProgress:
 		u.progPending.Store(false)

@@ -1137,3 +1137,46 @@ func TestStartupTasksAndRunningNames(t *testing.T) {
 		t.Error("a copy running from somewhere else isn't this folder's")
 	}
 }
+
+func TestBreakdownStatsSettingsAndDetection(t *testing.T) {
+	f := &Folder{Size: 150 << 20, Files: 20, CacheBytes: 120 << 20, ProgBytes: 20 << 20, ConfBytes: 2 << 20}
+	bd := f.Breakdown()
+	if !strings.Contains(bd, "cache & logs") || !strings.Contains(bd, "programs") {
+		t.Errorf("unexpected breakdown: %q", bd)
+	}
+
+	dir := t.TempDir()
+	s, err := AddCleanup(dir, 50<<20, 2)
+	if err != nil || s.CleanedBytes != 50<<20 || s.CleanedCount != 2 {
+		t.Fatalf("AddCleanup failed: %+v %v", s, err)
+	}
+	s, err = AddCleanup(dir, 10<<20, 1)
+	if err != nil || s.CleanedBytes != 60<<20 || s.CleanedCount != 3 {
+		t.Fatalf("second AddCleanup failed: %+v %v", s, err)
+	}
+
+	if err := SaveSettings(dir, Settings{Theme: "dark"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSettings(dir); got.Theme != "dark" {
+		t.Errorf("got theme %q, want dark", got.Theme)
+	}
+
+	// Short user-installed program names (like Jan) should match folders starting with that name (jan.ai.app).
+	inv := &Inventory{Apps: []App{
+		{Name: "Jan", Source: sourceUserProgs},
+		{Name: "Codex", Publisher: "OpenAI", Source: sourceStore, Aliases: []string{"OpenAI.Codex_2p2nqsd0c76g0", "OpenAI Codex"}},
+		{Name: "npm", Source: sourcePath, Aliases: []string{"Node.js", "npm (Node.js)"}},
+		{Name: "dotnet", Source: sourcePath, Aliases: []string{".NET", "NuGet (.NET)"}},
+	}}
+	fix := newFixture(t)
+	fix.file(`Local\jan.ai.app\data.bin`, 500, 1)
+	fix.file(`Local\OpenAI\data.bin`, 500, 1)
+	fix.file(`Local\npm-cache\a.log`, 500, 1)
+	fix.file(`Local\NuGet\a.bin`, 500, 1)
+	all := fix.scan(inv)
+	want(t, all, `Local\jan.ai.app`, VerdictInUse, "Jan")
+	want(t, all, `Local\OpenAI`, VerdictInUse, "OpenAI")
+	want(t, all, `Local\npm-cache`, VerdictInUse, "npm (Node.js)")
+	want(t, all, `Local\NuGet`, VerdictInUse, "NuGet (.NET)")
+}

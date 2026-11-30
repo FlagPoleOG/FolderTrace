@@ -148,6 +148,41 @@ func (f *Folder) Contains() string {
 	return strings.Join(out, ", ")
 }
 
+// Breakdown formats how a folder's bytes split across cache, programs, settings, and other data.
+func (f *Folder) Breakdown() string {
+	if f.Files == 0 || f.Size <= 0 {
+		return ""
+	}
+	type part struct {
+		name string
+		n    int64
+	}
+	other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes
+	if other < 0 {
+		other = 0
+	}
+	raw := []part{
+		{"cache & logs", f.CacheBytes},
+		{"programs", f.ProgBytes},
+		{"settings", f.ConfBytes},
+	}
+	if other > 0 && (f.CacheBytes > 0 || f.ProgBytes > 0 || f.ConfBytes > 0) {
+		raw = append(raw, part{"other data", other})
+	}
+	sort.SliceStable(raw, func(i, j int) bool { return raw[i].n > raw[j].n })
+	var out []string
+	for _, p := range raw {
+		if p.n <= 0 || (f.Size >= 10<<10 && p.n < 1024) {
+			continue
+		}
+		out = append(out, FormatSize(p.n)+" "+p.name)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return strings.Join(out, " · ")
+}
+
 // ---- Finding the folders to report on ----
 
 var containerNames = map[string]bool{
@@ -650,7 +685,8 @@ func bestMatch(f *Folder, inv *Inventory) match {
 		}
 		if partOfName(folderTokens, appTokens) {
 			consider(a, 70, "name is part of it")
-		} else if a.Source != sourceProgFiles && holdsName(folderTokens, appTokens) {
+		} else if a.Source != sourceProgFiles && a.Source != sourceDisk && a.Source != sourceRan &&
+			(holdsName(folderTokens, appTokens) || (len(appTokens) == 1 && len(appTokens[0]) >= 3 && !genericWords[appTokens[0]] && len(folderTokens) > 1 && folderTokens[0] == appTokens[0])) {
 			consider(a, 62, "its name is part of the folder's")
 		}
 		if a.Publisher != "" && norm(a.Publisher) == name && !genericWords[name] {
@@ -666,7 +702,11 @@ func bestMatch(f *Folder, inv *Inventory) match {
 		for _, t := range tokens(f.kb.Owner) {
 			known[t] = true
 		}
-		for _, t := range distinctive(tokens(best.app.Name)) {
+		checkName := best.app.Name
+		if best.how == "same publisher" && best.app.Publisher != "" {
+			checkName = best.app.Publisher
+		}
+		for _, t := range distinctive(tokens(checkName)) {
 			if !known[t] {
 				return match{}
 			}
@@ -685,20 +725,22 @@ const (
 	sourceStore     = "your Microsoft Store apps"
 	sourceStart     = "your Start menu"
 	sourceProgFiles = "your Program Files folder"
+	sourceUserProgs = "your user Programs folder"
 	sourceStartup   = "your startup programs"
 	sourceShortcut  = "a shortcut on your Desktop or Start menu"
 	sourceRan       = "programs Windows remembers you running"
 	sourceTask      = "your scheduled tasks"
+	sourcePath      = "your PATH tools"
 	sourceDisk      = "a program folder on your drives"
 	sourceService   = "your Windows services"
 )
 
 func sourceRank(s string) int {
 	switch s {
-	case sourceInstalled, sourceSteam, sourceEpic, sourceGOG, sourceStore, sourceService,
+	case sourceInstalled, sourceSteam, sourceEpic, sourceGOG, sourceStore, sourceService, sourceUserProgs,
 		sourceUbisoft, sourceEA, sourceRiot, sourceBattleNet, sourceXbox:
 		return 3
-	case sourceStartup, sourceShortcut:
+	case sourceStartup, sourceShortcut, sourcePath:
 		return 2
 	case sourceProgFiles, sourceRan, sourceDisk:
 		return 1
@@ -1129,8 +1171,14 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.app = listedApp
 		}
 		// A loose match on part of a name shouldn't beat Steam naming this exact folder.
-		if m.app != nil && m.score < 85 && !sharesWord(tokens(listed), tokens(m.app.Name)) {
-			m = match{}
+		if m.app != nil && m.score < 85 {
+			matchTarget := m.app.Name
+			if m.how == "same publisher" && m.app.Publisher != "" {
+				matchTarget = m.app.Publisher
+			}
+			if !sharesWord(tokens(listed), tokens(matchTarget)) {
+				m = match{}
+			}
 		}
 	}
 	// proper picks the best available name for a folder with no installed match.
@@ -2228,6 +2276,14 @@ func appNamed(inv *Inventory, name string) *App {
 		}
 		if norm(a.Name) == want || norm(cleanName(a.Name)) == want {
 			return a
+		}
+		for _, al := range a.Aliases {
+			if norm(al) == want {
+				return a
+			}
+		}
+		if best == nil && a.Source == sourcePath && len(words) > 0 && len(words[0]) >= 3 && norm(a.Name) == words[0] {
+			best = a
 		}
 		if best == nil && a.Source != sourceRan && a.Source != sourceDisk && a.Source != sourceProgFiles && partOfName(words, tokens(a.Name)) && len(distinctive(words)) > 1 {
 			best = a

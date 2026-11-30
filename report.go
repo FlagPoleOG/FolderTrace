@@ -212,3 +212,78 @@ func SaveUseMarks(dir string, m UseMarks) error {
 	}
 	return writeWithBackup(useMarksPath(dir), data)
 }
+
+// ---- Cleanup stats & UI settings ----
+
+// Stats tracks cumulative space and folder count moved to the Recycle Bin.
+type Stats struct {
+	CleanedBytes int64 `json:"cleaned_bytes"`
+	CleanedCount int   `json:"cleaned_count"`
+}
+
+func statsPath(dir string) string { return filepath.Join(dir, "stats.json") }
+
+func LoadStats(dir string) Stats {
+	if dir == "" {
+		return Stats{}
+	}
+	var s Stats
+	data, err := readWithBackup(statsPath(dir))
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return Stats{}
+	}
+	return s
+}
+
+func AddCleanup(dir string, freed int64, count int) (Stats, error) {
+	s := LoadStats(dir)
+	if count <= 0 && freed <= 0 {
+		return s, nil
+	}
+	s.CleanedBytes += freed
+	s.CleanedCount += count
+	if dir == "" {
+		return s, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return s, err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return s, err
+	}
+	return s, writeWithBackup(statsPath(dir), data)
+}
+
+// Settings holds local UI preferences (currently theme mode: "auto", "light", or "dark").
+type Settings struct {
+	Theme string `json:"theme,omitempty"`
+}
+
+func settingsPath(dir string) string { return filepath.Join(dir, "settings.json") }
+
+func LoadSettings(dir string) Settings {
+	if dir == "" {
+		return Settings{Theme: "auto"}
+	}
+	var s Settings
+	data, err := readWithBackup(settingsPath(dir))
+	if err != nil || json.Unmarshal(data, &s) != nil || (s.Theme != "light" && s.Theme != "dark") {
+		return Settings{Theme: "auto"}
+	}
+	return s
+}
+
+func SaveSettings(dir string, s Settings) error {
+	if dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeWithBackup(settingsPath(dir), data)
+}

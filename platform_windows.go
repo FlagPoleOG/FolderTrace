@@ -368,7 +368,17 @@ func readStoreApps(inv *Inventory) {
 			}
 			_ = syscall.RegCloseKey(s)
 		}
-		inv.Apps = append(inv.Apps, App{Name: name, Source: sourceStore, Aliases: []string{family}})
+		pub := ""
+		aliases := []string{family}
+		if dot := strings.IndexByte(parts[0], '.'); dot > 0 {
+			prefix := parts[0][:dot]
+			hasDigit := strings.ContainsAny(prefix, "0123456789")
+			if len(prefix) >= 3 && !hasDigit && !strings.EqualFold(prefix, "Microsoft") && !strings.EqualFold(prefix, "Windows") {
+				pub = prefix
+				aliases = append(aliases, pub+" "+name)
+			}
+		}
+		inv.Apps = append(inv.Apps, App{Name: name, Publisher: pub, Source: sourceStore, Aliases: aliases})
 	}
 }
 
@@ -665,24 +675,84 @@ func hasProgram(dir string, depth int) bool {
 }
 
 func readProgramFiles(inv *Inventory) {
-	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
-		base := os.Getenv(env)
+	scanDir := func(base, source string) {
 		if base == "" {
-			continue
+			return
 		}
 		entries, err := os.ReadDir(base)
 		if err != nil {
-			continue
+			return
 		}
 		for _, e := range entries {
 			low := strings.ToLower(e.Name())
-			if !e.IsDir() || low == "common files" || low == "windowsapps" || strings.HasPrefix(low, "windows ") || low == "internet explorer" {
+			if !e.IsDir() || low == "common files" || low == "common" || low == "windowsapps" || strings.HasPrefix(low, "windows ") || low == "internet explorer" {
 				continue
 			}
 			dir := filepath.Join(base, e.Name())
 			if hasProgram(dir, 2) {
-				inv.Apps = append(inv.Apps, App{Name: e.Name(), Source: sourceProgFiles, Paths: []string{dir}, Aliases: folderAliases(dir)})
+				inv.Apps = append(inv.Apps, App{Name: e.Name(), Source: source, Paths: []string{dir}, Aliases: folderAliases(dir)})
 			}
+		}
+	}
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+		scanDir(os.Getenv(env), sourceProgFiles)
+	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		scanDir(filepath.Join(local, "Programs"), sourceUserProgs)
+	}
+}
+
+// readPathTools scans non-Windows directories on PATH so CLI tools (node, npm, dotnet, etc.) count as installed.
+func readPathTools(inv *Inventory) {
+	raw := os.Getenv("PATH")
+	if raw == "" {
+		return
+	}
+	seenDir := map[string]bool{}
+	seenTool := map[string]bool{}
+	for _, dir := range filepath.SplitList(raw) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		low := strings.ToLower(filepath.Clean(dir))
+		if seenDir[low] || strings.Contains(low, `\windows\`) || strings.HasSuffix(low, `\windows`) || strings.Contains(low, `\windowsapps`) {
+			continue
+		}
+		seenDir[low] = true
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		parentAlias := nameFromPath(dir)
+		for i, e := range entries {
+			if i >= 150 {
+				break
+			}
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext != ".exe" && ext != ".cmd" && ext != ".bat" {
+				continue
+			}
+			base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+			key := strings.ToLower(base)
+			if len(key) < 2 || seenTool[key] {
+				continue
+			}
+			seenTool[key] = true
+			aliases := []string{}
+			if parentAlias != "" && !strings.EqualFold(parentAlias, base) {
+				aliases = append(aliases, parentAlias)
+			}
+			switch key {
+			case "node", "npm":
+				aliases = append(aliases, "Node.js", "npm (Node.js)")
+			case "dotnet":
+				aliases = append(aliases, ".NET", "NuGet (.NET)")
+			}
+			inv.Apps = append(inv.Apps, App{Name: base, Source: sourcePath, Paths: []string{dir}, Aliases: aliases})
 		}
 	}
 }
@@ -901,7 +971,7 @@ func LoadInventory(forceSearch bool, stop *atomic.Bool, status func(stage, curre
 	var wg sync.WaitGroup
 	for _, read := range []func(*Inventory){
 		func(i *Inventory) { readInstalledPrograms(i, roots) },
-		readSteam, readEpic, readGOG, readUbisoft, readEA, readRiot, readBattleNet, readXbox, readStoreApps, readStartMenu, readProgramFiles, readServices, readTasks,
+		readSteam, readEpic, readGOG, readUbisoft, readEA, readRiot, readBattleNet, readXbox, readStoreApps, readStartMenu, readProgramFiles, readPathTools, readServices, readTasks,
 		func(i *Inventory) { readStartup(i, roots) }, readRunning,
 		func(i *Inventory) { readShortcuts(i, roots) }, func(i *Inventory) { readRunHistory(i, roots) },
 	} {
