@@ -51,6 +51,7 @@ type App struct {
 	Paths     []string // folders the app is installed in
 	Aliases   []string // other names, such as folders inside a game's install folder
 	Broken    bool     // Windows lists it, but its install folder is gone
+	Hidden    bool     // SystemComponent=1: its installer hides it from Settings > Apps
 	Unity     string   // lowercase Company\\Product, for an exact LocalLow match
 }
 
@@ -146,6 +147,15 @@ func (f *Folder) Contains() string {
 	}
 	out[0] = strings.ToUpper(out[0][:1]) + out[0][1:]
 	return strings.Join(out, ", ")
+}
+
+// CacheNote is the one line shown after a cleanup that was mostly cache. Apps rebuild
+// their caches, so that part of "Freed so far" may not stay free.
+func CacheNote(freed, cache int64) string {
+	if freed <= 0 || cache*2 <= freed {
+		return ""
+	}
+	return "Some of this was cache and may come back as you use those apps."
 }
 
 // Breakdown formats how a folder's bytes split across cache, programs, settings, and other data.
@@ -324,7 +334,12 @@ func parentName(f *Folder) string {
 
 var cacheDirs = map[string]bool{"cache": true, "caches": true, "code cache": true, "gpucache": true, "dawncache": true,
 	"grshadercache": true, "shadercache": true, "shader cache": true, "cacheddata": true, "cachedextensions": true,
-	"temp": true, "tmp": true, "crashdumps": true, "crash reports": true, "crashes": true, "logs": true, "log": true, "webcache": true}
+	"temp": true, "tmp": true, "crashdumps": true, "crash reports": true, "crashes": true, "logs": true, "log": true, "webcache": true,
+	"cachestorage": true, "scriptcache": true} // Service Worker\CacheStorage and ScriptCache in Chromium and Electron profiles
+
+// Store apps under Packages keep throwaway files in LocalCache and TempState. LocalState
+// is the app's real data, so nothing in it counts as cache.
+var storeCacheDirs = map[string]bool{"localcache": true, "tempstate": true}
 var saveDirs = map[string]bool{"save": true, "saves": true, "savegame": true, "savegames": true, "savedgames": true,
 	"saved games": true, "savedata": true, "save data": true, "profiles_saves": true, "autosaves": true, "worlds": true}
 var saveExts = map[string]bool{".sav": true, ".save": true, ".savegame": true, ".sl2": true, ".es3": true, ".ess": true,
@@ -353,6 +368,7 @@ type exeFile struct {
 // measure reads file sizes and dates only. It doesn't open files, except to read an
 // .exe's version details later.
 func measure(f *Folder, stop *atomic.Bool) {
+	storeApp := isPackageFolder(f)
 	var exes, dlls []exeFile
 	var dirMod time.Time
 	if i, err := os.Stat(f.Path); err == nil {
@@ -381,6 +397,11 @@ func measure(f *Folder, stop *atomic.Bool) {
 		if profileNames[base] {
 			f.Profile = true
 		}
+		storeData := false
+		if storeApp && len(parts) > 1 {
+			isCache = isCache || storeCacheDirs[parts[0]]
+			storeData = parts[0] == "localstate"
+		}
 		if isSave || saveExts[ext] {
 			f.Saves = true
 			if f.SaveHint == "" {
@@ -388,7 +409,8 @@ func measure(f *Folder, stop *atomic.Bool) {
 			}
 		}
 		switch {
-		case isCache || ext == ".log" || ext == ".tmp" || ext == ".dmp":
+		case !storeData && (isCache || ext == ".log" || ext == ".tmp" || ext == ".dmp"):
+			// Deleting LocalState resets the app, so none of it counts as cache.
 			f.CacheBytes += size
 		case progExts[ext]:
 			f.ProgBytes += size
@@ -713,6 +735,17 @@ func bestMatch(f *Folder, inv *Inventory) match {
 		}
 	}
 	return best
+}
+
+// hiddenNote explains why a program FolderTrace calls installed isn't in Settings > Apps.
+const hiddenNote = "Installed, but its installer hides it from Settings > Apps."
+
+// noteHidden adds hiddenNote when the program that makes a folder In use is one of those.
+func noteHidden(f *Folder, a *App) {
+	if a == nil || !a.Hidden || hasEvidence(f, hiddenNote) {
+		return
+	}
+	f.Evidence = append(f.Evidence, hiddenNote)
 }
 
 const steamEvidence = "Named by the game data Steam keeps on this PC"
@@ -1216,6 +1249,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence("Running program: " + proc.Name)
 		if m.app != nil {
 			evidence("Also found in " + m.app.Source)
+			noteHidden(f, m.app)
 		}
 	case m.app != nil && m.app.Broken && m.score >= 60:
 		f.Owner, f.Identified = appName, true
@@ -1250,6 +1284,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.Why = "This looks like it belongs to " + appName + ", which is installed. The names are similar, but not identical."
 		}
 		evidence("Found in " + m.app.Source)
+		noteHidden(f, m.app)
 		if m.app.Source == sourceDisk && len(m.app.Paths) > 0 {
 			f.Why = appName + " is in " + m.app.Paths[0] + ", and it uses this folder."
 		}
@@ -1268,6 +1303,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		f.Why = "This is " + listed + "'s folder, and " + listed + " is installed."
 		evidence(namedBy)
 		evidence("Found in " + listedApp.Source)
+		noteHidden(f, listedApp)
 	case f.kb == nil && listed == "" && len(f.UsedBy) > 0:
 		// velopack's logs are full of Medal's install folder, so that's who it works for.
 		var names []string

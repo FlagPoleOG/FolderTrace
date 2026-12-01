@@ -128,6 +128,7 @@ const (
 	dtWordBreak, dtCalcRect   = 0x10, 0x400
 	dtNoPrefix, dtEndEllipsis = 0x800, 0x8000
 	dtPathEllipsis            = 0x4000
+	dtEditControl             = 0x2000
 
 	odsSelected, odsFocus = 0x1, 0x10
 	odsNoFocusRect        = 0x200
@@ -402,14 +403,14 @@ type winUI struct {
 	stats    Stats
 	settings Settings
 	all      []*Folder // the folders on the tab being shown
-	allApp  []*Folder
-	allProg []*Folder
-	checked map[string]bool // paths the person picked to remove
-	tab     int             // idTabApp or idTabProg
-	view    []*Folder
-	sum     Summary
-	warns   []string
-	selPath string
+	allApp   []*Folder
+	allProg  []*Folder
+	checked  map[string]bool // paths the person picked to remove
+	tab      int             // idTabApp or idTabProg
+	view     []*Folder
+	sum      Summary
+	warns    []string
+	selPath  string
 
 	filter    int // an id from idAll to idWindows
 	savesOnly bool
@@ -1265,14 +1266,23 @@ func (u *winUI) paintDetails(dc uintptr) {
 	in := winRect{r.l + pad, r.t + u.S(10), r.r - pad*2 - colW, r.b - u.S(8)}
 	msgH := int32(0)
 	if u.msg != "" {
+		// One line, or two if it doesn't fit, so a note at the end isn't cut off.
 		msgH = u.S(20)
-	}
-	if u.msg != "" {
+		calc := winRect{in.l, 0, in.r, 0}
+		_, _, _ = procSelectObject.Call(dc, u.fSmall)
+		_, _, _ = procDrawTextW.Call(dc, uintptr(unsafe.Pointer(wstr(u.msg))), ^uintptr(0), uintptr(unsafe.Pointer(&calc)), dtWordBreak|dtCalcRect|dtNoPrefix)
+		if calc.h() > u.S(20) {
+			msgH = u.S(36)
+		}
 		col := t.muted
 		if u.msgErr {
 			col = t.down
 		}
-		u.text(dc, u.msg, u.fSmall, col, winRect{in.l, in.b - msgH, in.r, in.b}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
+		if msgH == u.S(20) {
+			u.text(dc, u.msg, u.fSmall, col, winRect{in.l, in.b - msgH, in.r, in.b}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
+		} else {
+			u.text(dc, u.msg, u.fSmall, col, winRect{in.l, in.b - msgH, in.r, in.b}, dtLeft|dtWordBreak|dtEditControl|dtEndEllipsis)
+		}
 	}
 	f := u.selected()
 	if f == nil || u.scanning {
@@ -1796,7 +1806,7 @@ func (u *winUI) deleteChecked() {
 		return
 	}
 	var failed, refused []string
-	var freed int64
+	var freed, freedCache int64
 	canceled := false
 	gone := map[*Folder]bool{}
 	for _, f := range picked {
@@ -1805,6 +1815,7 @@ func (u *winUI) deleteChecked() {
 		case recycled:
 			gone[f] = true
 			freed += f.Size
+			freedCache += f.CacheBytes
 			delete(u.checked, f.Path)
 		case recycleRefused:
 			refused = append(refused, f.Rel+" ("+why+")")
@@ -1839,6 +1850,9 @@ func (u *winUI) deleteChecked() {
 		noun = "folder"
 	}
 	msg := fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", len(gone), noun, FormatSize(freed))
+	if note := CacheNote(freed, freedCache); note != "" {
+		msg += " " + note
+	}
 	var problems []string
 	if canceled {
 		problems = append(problems, "You stopped it, so the rest were left alone.")

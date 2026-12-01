@@ -213,7 +213,7 @@ func readInstalledPrograms(inv *Inventory, roots []Root) {
 		root  syscall.Handle
 		extra uint32
 	}
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, w := range []where{{syscall.HKEY_LOCAL_MACHINE, wow64Key}, {syscall.HKEY_LOCAL_MACHINE, wow32Key}, {syscall.HKEY_CURRENT_USER, 0}} {
 		k, ok := openKey(w.root, path, w.extra)
 		if !ok {
@@ -230,6 +230,11 @@ func readInstalledPrograms(inv *Inventory, roots []Root) {
 				continue
 			}
 			app := App{Name: name, Publisher: regString(s, "Publisher"), Source: sourceInstalled}
+			// Installers set SystemComponent=1 to keep an entry out of Settings > Apps.
+			// The program is still installed, so it still counts.
+			if v, ok := regDWORD(s, "SystemComponent"); ok && v != 0 {
+				app.Hidden = true
+			}
 			installed := strings.TrimSpace(os.ExpandEnv(regString(s, "InstallLocation")))
 			installed = strings.Trim(installed, `"`)
 			if installed != "" && !tooBroad(installed, roots) {
@@ -245,10 +250,13 @@ func readInstalledPrograms(inv *Inventory, roots []Root) {
 			}
 			_ = syscall.RegCloseKey(s)
 			key := strings.ToLower(name)
-			if seen[key] {
+			if i, ok := seen[key]; ok {
+				if !app.Hidden {
+					inv.Apps[i].Hidden = false // another entry with this name shows in Settings
+				}
 				continue
 			}
-			seen[key] = true
+			seen[key] = len(inv.Apps)
 			if installed != "" && exists(installed) {
 				app.Aliases = folderAliases(installed)
 			}

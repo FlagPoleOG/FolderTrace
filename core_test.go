@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1179,4 +1180,85 @@ func TestBreakdownStatsSettingsAndDetection(t *testing.T) {
 	want(t, all, `Local\OpenAI`, VerdictInUse, "OpenAI")
 	want(t, all, `Local\npm-cache`, VerdictInUse, "npm (Node.js)")
 	want(t, all, `Local\NuGet`, VerdictInUse, "NuGet (.NET)")
+}
+
+// Installers can hide a program from Settings > Apps (SystemComponent=1). It's still
+// installed, and the reason says so, so people don't think FolderTrace got it wrong.
+func TestHiddenInstallsAreExplained(t *testing.T) {
+	f := newFixture(t)
+	f.file(`Local\Quietware\data.bin`, 100, 2)
+	f.file(`Local\Loudware\data.bin`, 100, 2)
+	f.file(`Local\Runware\data.bin`, 100, 2)
+	all := f.scan(&Inventory{Apps: []App{
+		{Name: "Quietware", Source: sourceInstalled, Paths: []string{`C:\Program Files\Quietware`}, Hidden: true},
+		{Name: "Loudware", Source: sourceInstalled, Paths: []string{`C:\Program Files\Loudware`}},
+		{Name: "Runware", Source: sourceInstalled, Paths: []string{f.path(`Local\Runware`)}, Hidden: true},
+	}, Running: []Process{{Name: "runware.exe", Path: f.path(`Local\Runware\runware.exe`)}}})
+	q := all[`Local\Quietware`]
+	if q == nil || q.Verdict != VerdictInUse || !hasEvidence(q, hiddenNote) {
+		t.Fatalf("Quietware should be In use with the hidden note: %+v", q)
+	}
+	if l := all[`Local\Loudware`]; l == nil || l.Verdict != VerdictInUse || hasEvidence(l, hiddenNote) {
+		t.Errorf("Loudware shows in Settings, so no note: %+v", l)
+	}
+	if r := all[`Local\Runware`]; r == nil || r.Verdict != VerdictInUse || !hasEvidence(r, hiddenNote) {
+		t.Errorf("Runware is running and hidden from Settings, so it gets the note too: %+v", r)
+	}
+}
+
+func TestStoreAndServiceWorkerCaches(t *testing.T) {
+	f := newFixture(t)
+	edge := `Local\Microsoft\Edge`
+	f.file(edge+`\User Data\Default\Service Worker\CacheStorage\abc\x`, 4000, 2)
+	f.file(edge+`\User Data\Default\Service Worker\ScriptCache\y`, 3000, 2)
+	f.file(edge+`\User Data\Default\Service Worker\Database\z`, 1000, 2) // not cache
+	pkg := `Local\Packages\Contoso.Notes_abcdefghijk12`
+	f.file(pkg+`\LocalCache\a.bin`, 5000, 2)
+	f.file(pkg+`\TempState\b.bin`, 2000, 2)
+	f.file(pkg+`\LocalState\notes.db`, 7000, 2)
+	f.file(pkg+`\LocalState\cache\c.bin`, 600, 2) // inside LocalState, so it stays app data
+	f.file(pkg+`\LocalState\run.log`, 400, 2)
+	all := f.scan(&Inventory{})
+	var e *Folder
+	for rel, x := range all {
+		if strings.HasPrefix(rel, `Local\Microsoft\Edge`) || rel == `Local\Microsoft` {
+			if x.Size >= 8000 {
+				e = x
+			}
+		}
+	}
+	if e == nil {
+		t.Fatalf("no Edge folder in %v", keys(all))
+	}
+	if e.CacheBytes != 7000 {
+		t.Errorf("Edge cache = %d, want 7000 (CacheStorage + ScriptCache, not Database)", e.CacheBytes)
+	}
+	p := all[pkg]
+	if p == nil {
+		t.Fatalf("no package folder in %v", keys(all))
+	}
+	if p.CacheBytes != 7000 {
+		t.Errorf("package cache = %d, want 7000 (LocalCache + TempState, nothing from LocalState)", p.CacheBytes)
+	}
+	// LocalCache only means cache inside a Store app's folder.
+	g := newFixture(t)
+	g.file(`Roaming\SomeTool\LocalCache\keep.bin`, 900, 2)
+	if s := g.scan(&Inventory{})[`Roaming\SomeTool`]; s == nil || s.CacheBytes != 0 {
+		t.Errorf("LocalCache outside Packages shouldn't count: %+v", s)
+	}
+}
+
+func TestCacheNote(t *testing.T) {
+	if CacheNote(100, 60) == "" || CacheNote(100, 50) != "" || CacheNote(0, 0) != "" {
+		t.Error("the note shows only when most of what was freed was cache")
+	}
+}
+
+func keys(m map[string]*Folder) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
