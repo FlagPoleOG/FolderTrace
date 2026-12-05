@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -127,14 +128,34 @@ func recycle(hwnd uintptr, path string, size int64) (recycleResult, string) {
 	from = append(from, 0) // the list ends with two zeros
 	op := shFileOp{hwnd: hwnd, wFunc: foDelete, pFrom: &from[0], fFlags: fofAllowUndo | fofNoConfirm | fofWantNukeWar}
 	ret, _, _ := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
-	_, err = os.Stat(path)
-	switch {
-	case os.IsNotExist(err):
+	if waitUntilGone(path, ret == 0 && op.fAnyAborted == 0) {
 		return recycled, ""
+	}
+	switch {
 	case op.fAnyAborted != 0:
 		return recycleCanceled, ""
 	case ret != 0:
 		return recycleFailed, ""
 	}
 	return recycleFailed, "" // Windows said yes but the folder is still there
+}
+
+// waitUntilGone checks whether path no longer exists on disk. When Windows reports
+// success, it retries briefly in case a pending delete or shell handle finishes
+// clearing moments after SHFileOperationW returns.
+func waitUntilGone(path string, allowRetry bool) bool {
+	_, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if !allowRetry {
+		return false
+	}
+	for range 20 {
+		time.Sleep(25 * time.Millisecond)
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
 }

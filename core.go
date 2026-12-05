@@ -1850,6 +1850,80 @@ type Summary struct {
 	Unreadable              int
 }
 
+// List column IDs used for sorting and display.
+const (
+	colPick = iota
+	colOwner
+	colStatus
+	colSize
+	colChanged
+	colFolder
+)
+
+// RemoveFolders returns a copy of list without any folder marked true in gone.
+func RemoveFolders(list []*Folder, gone map[*Folder]bool) []*Folder {
+	if len(list) == 0 || len(gone) == 0 {
+		return list
+	}
+	out := make([]*Folder, 0, len(list))
+	for _, f := range list {
+		if !gone[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// FilterFolders filters all by optional verdict and search query, then sorts by col.
+func FilterFolders(all []*Folder, verdict *Verdict, query string, sortCol int, sortAsc bool, checked map[string]bool) []*Folder {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var view []*Folder
+	for _, f := range all {
+		if verdict != nil && f.Verdict != *verdict {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(f.Rel), q) && !strings.Contains(strings.ToLower(f.Owner), q) {
+			continue
+		}
+		view = append(view, f)
+	}
+	less := func(a, b *Folder) bool {
+		switch sortCol {
+		case colPick:
+			return !checked[a.Path] && checked[b.Path]
+		case colFolder:
+			return strings.ToLower(a.Rel) < strings.ToLower(b.Rel)
+		case colOwner:
+			return strings.ToLower(a.Owner) < strings.ToLower(b.Owner)
+		case colStatus:
+			return a.Verdict.String() < b.Verdict.String()
+		case colChanged:
+			return a.Newest.Before(b.Newest)
+		}
+		return a.Size < b.Size
+	}
+	sort.SliceStable(view, func(i, j int) bool {
+		if sortAsc {
+			return less(view[i], view[j])
+		}
+		return less(view[j], view[i])
+	})
+	return view
+}
+
+// SelectAfterRebuild returns the index and Rel path to select in view after filtering or deletion.
+func SelectAfterRebuild(view []*Folder, selPath string) (int, string) {
+	if len(view) == 0 {
+		return -1, ""
+	}
+	for i, f := range view {
+		if f.Rel == selPath {
+			return i, selPath
+		}
+	}
+	return 0, view[0].Rel
+}
+
 func Summarize(all []*Folder) Summary {
 	var s Summary
 	for _, f := range all {

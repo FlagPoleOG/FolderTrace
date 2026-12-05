@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +42,8 @@ var (
 	procSetWindowPos           = user32.NewProc("SetWindowPos")
 	procGetClientRect          = user32.NewProc("GetClientRect")
 	procInvalidateRect         = user32.NewProc("InvalidateRect")
+	procUpdateWindow           = user32.NewProc("UpdateWindow")
+	procRedrawWindow           = user32.NewProc("RedrawWindow")
 	procBeginPaint             = user32.NewProc("BeginPaint")
 	procEndPaint               = user32.NewProc("EndPaint")
 	procFillRect               = user32.NewProc("FillRect")
@@ -372,16 +373,6 @@ type control struct {
 	hover bool
 	orig  uintptr
 }
-
-// Columns in the list.
-const (
-	colPick = iota
-	colOwner
-	colStatus
-	colSize
-	colChanged
-	colFolder
-)
 
 var colTitles = []string{"☐", "Belongs to", "Status", "Size", "Last changed", "Folder"}
 
@@ -889,84 +880,59 @@ func (u *winUI) checkText(f *Folder) string {
 	return ""
 }
 
+func (u *winUI) filterVerdict() *Verdict {
+	var v Verdict
+	switch u.filter {
+	case idLeftover:
+		v = VerdictLeftover
+	case idUnsure:
+		v = VerdictUnsure
+	case idInUse:
+		v = VerdictInUse
+	case idWindows:
+		v = VerdictWindows
+	case idEmpty:
+		v = VerdictEmpty
+	default:
+		return nil
+	}
+	return &v
+}
+
+func (u *winUI) redrawList() {
+	if u.list == 0 {
+		return
+	}
+	if len(u.view) > 0 {
+		// RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW forces an immediate clean repaint
+		// after virtual item-count changes so stale rows cannot linger under double buffering.
+		_, _, _ = procRedrawWindow.Call(u.list, 0, 0, 0x1|0x4|0x80|0x100)
+	}
+	if u.header != 0 {
+		_, _, _ = procInvalidateRect.Call(u.header, 0, 1)
+	}
+}
+
 func (u *winUI) rebuildView() {
-	query := strings.ToLower(strings.TrimSpace(u.editText(u.search)))
-	view := u.view[:0:0]
-	for _, f := range u.all {
-		switch u.filter {
-		case idLeftover:
-			if f.Verdict != VerdictLeftover {
-				continue
-			}
-		case idUnsure:
-			if f.Verdict != VerdictUnsure {
-				continue
-			}
-		case idInUse:
-			if f.Verdict != VerdictInUse {
-				continue
-			}
-		case idWindows:
-			if f.Verdict != VerdictWindows {
-				continue
-			}
-		case idEmpty:
-			if f.Verdict != VerdictEmpty {
-				continue
-			}
-		}
-		if query != "" && !strings.Contains(strings.ToLower(f.Rel), query) && !strings.Contains(strings.ToLower(f.Owner), query) {
-			continue
-		}
-		view = append(view, f)
-	}
-	less := func(a, b *Folder) bool {
-		switch u.sortCol {
-		case colPick:
-			return !u.checked[a.Path] && u.checked[b.Path]
-		case colFolder:
-			return strings.ToLower(a.Rel) < strings.ToLower(b.Rel)
-		case colOwner:
-			return strings.ToLower(a.Owner) < strings.ToLower(b.Owner)
-		case colStatus:
-			return a.Verdict.String() < b.Verdict.String()
-		case colChanged:
-			return a.Newest.Before(b.Newest)
-		}
-		return a.Size < b.Size
-	}
-	sort.SliceStable(view, func(i, j int) bool {
-		if u.sortAsc {
-			return less(view[i], view[j])
-		}
-		return less(view[j], view[i])
-	})
+	view := FilterFolders(u.all, u.filterVerdict(), u.editText(u.search), u.sortCol, u.sortAsc, u.checked)
 	u.view = view
+	// Clear prior virtual-list selection/focus before changing the item count.
+	clear := lvItem{stateMask: 0x3, state: 0}
+	send(u.list, lvmSetItemState, ^uintptr(0), uintptr(unsafe.Pointer(&clear)))
 	send(u.list, lvmSetItemCount, uintptr(len(view)), 0x2)
-	found := -1
-	for i, f := range view {
-		if f.Rel == u.selPath {
-			found = i
-			break
-		}
-	}
-	if found < 0 && len(view) > 0 {
-		found = 0
-		u.selPath = view[0].Rel
-	} else if found < 0 {
-		u.selPath = ""
-	}
+	var found int
+	found, u.selPath = SelectAfterRebuild(view, u.selPath)
 	if found >= 0 {
 		it := lvItem{stateMask: 0x3, state: 0x3}
 		send(u.list, lvmSetItemState, uintptr(found), uintptr(unsafe.Pointer(&it)))
 		send(u.list, lvmEnsureVisible, uintptr(found), 0)
 	}
-	_, _, _ = procInvalidateRect.Call(u.list, 0, 0)
-	_, _, _ = procInvalidateRect.Call(u.header, 0, 0)
 	u.syncSelected()
 	u.layout()
 	u.fitColumns() // the scrollbar may have just appeared or gone away
+	u.redrawList()
 	u.invalidateAll()
+	_, _, _ = procUpdateWindow.Call(u.hwnd)
 }
 
 func (u *winUI) syncSelected() {
@@ -1588,7 +1554,9 @@ func (u *winUI) setMark(right bool) {
 	u.saveMarks()
 	u.syncSelected()
 	u.layout()
-	send(u.list, lvmRedrawItems, 0, uintptr(len(u.view)))
+	if n := len(u.view); n > 0 {
+		send(u.list, lvmRedrawItems, 0, uintptr(n-1))
+	}
 	u.invalidateAll()
 	if m, ok := u.marks[key]; ok && !m.Right {
 		_, _, _ = procSetFocus.Call(u.note)
@@ -1752,7 +1720,9 @@ func (u *winUI) afterToggle() {
 	}
 	c := u.controls[idDelete]
 	c.text = fmt.Sprintf("Delete checked (%d, %s)", len(picked), FormatSize(size))
-	send(u.list, lvmRedrawItems, 0, uintptr(len(u.view)))
+	if n := len(u.view); n > 0 {
+		send(u.list, lvmRedrawItems, 0, uintptr(n-1))
+	}
 	u.layout()
 	_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
 	_, _, _ = procInvalidateRect.Call(u.header, 0, 0)
@@ -1828,16 +1798,7 @@ func (u *winUI) deleteChecked() {
 			break
 		}
 	}
-	keep := func(list []*Folder) []*Folder {
-		out := list[:0:0]
-		for _, f := range list {
-			if !gone[f] {
-				out = append(out, f)
-			}
-		}
-		return out
-	}
-	u.allApp, u.allProg = keep(u.allApp), keep(u.allProg)
+	u.allApp, u.allProg = RemoveFolders(u.allApp, gone), RemoveFolders(u.allProg, gone)
 	u.all = u.allApp
 	if u.tab == idTabProg {
 		u.all = u.allProg
@@ -1869,11 +1830,13 @@ func (u *winUI) deleteChecked() {
 	}
 	if len(problems) == 0 {
 		u.setMsg(msg, false)
+		_, _, _ = procUpdateWindow.Call(u.hwnd)
 		if len(gone) > 0 {
 			u.askForReviewOnce()
 		}
 	} else {
 		u.setMsg(msg+" "+strings.Join(problems, " "), true)
+		_, _, _ = procUpdateWindow.Call(u.hwnd)
 	}
 }
 

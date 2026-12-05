@@ -2,7 +2,7 @@ package main
 
 import "strings"
 
-var Version = "0.2.4"
+var Version = "0.2.5"
 
 // Links FolderTrace opens when the person picks them. The app itself sends nothing.
 const (

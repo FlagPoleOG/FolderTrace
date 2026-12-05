@@ -1254,6 +1254,52 @@ func TestCacheNote(t *testing.T) {
 	}
 }
 
+func TestRemoveFoldersAndSortByChanged(t *testing.T) {
+	now := time.Now()
+	a := &Folder{Path: `C:\AppData\Local\OldA`, Rel: `Local\OldA`, Owner: "OldA", Verdict: VerdictLeftover, Size: 300, Newest: now.Add(-300 * 24 * time.Hour)}
+	b := &Folder{Path: `C:\AppData\Local\OldB`, Rel: `Local\OldB`, Owner: "OldB", Verdict: VerdictLeftover, Size: 100, Newest: now.Add(-400 * 24 * time.Hour)}
+	c := &Folder{Path: `C:\AppData\Local\OldC`, Rel: `Local\OldC`, Owner: "OldC", Verdict: VerdictLeftover, Size: 200, Newest: now.Add(-200 * 24 * time.Hour)}
+	keep := &Folder{Path: `C:\AppData\Local\Active`, Rel: `Local\Active`, Owner: "Active", Verdict: VerdictInUse, Size: 500, Newest: now.Add(-1 * 24 * time.Hour)}
+	prog := &Folder{Path: `C:\Program Files\OldP`, Rel: `Program Files\OldP`, Owner: "OldP", Verdict: VerdictLeftover, Size: 400, Newest: now.Add(-500 * 24 * time.Hour), Program: true}
+
+	allApp := []*Folder{a, b, c, keep}
+	allProg := []*Folder{prog}
+
+	v := VerdictLeftover
+	sorted := FilterFolders(allApp, &v, "", colChanged, true, nil)
+	if len(sorted) != 3 || sorted[0] != b || sorted[1] != a || sorted[2] != c {
+		t.Fatalf("sorted by Last changed ascending = %v, want [OldB OldA OldC]", sorted)
+	}
+
+	// Simulate deleting OldB (selected) and OldA while OldC remains.
+	gone := map[*Folder]bool{b: true, a: true}
+	allApp = RemoveFolders(allApp, gone)
+	allProg = RemoveFolders(allProg, gone)
+
+	sum := Summarize(allApp)
+	if sum.Counts[VerdictLeftover] != 1 || sum.Folders != 2 {
+		t.Fatalf("after removal Summarize = %+v, want 1 leftover of 2 folders", sum)
+	}
+	rebuilt := FilterFolders(allApp, &v, "", colChanged, true, nil)
+	if len(rebuilt) != 1 || rebuilt[0] != c {
+		t.Fatalf("rebuilt view = %v, want [OldC]", rebuilt)
+	}
+	idx, sel := SelectAfterRebuild(rebuilt, b.Rel)
+	if idx != 0 || sel != c.Rel {
+		t.Errorf("SelectAfterRebuild = (%d, %q), want (0, %q)", idx, sel, c.Rel)
+	}
+
+	// Deleting the last item leaves an empty view and clears selection.
+	allApp = RemoveFolders(allApp, map[*Folder]bool{c: true})
+	empty := FilterFolders(allApp, &v, "", colChanged, true, nil)
+	if idx, sel := SelectAfterRebuild(empty, c.Rel); len(empty) != 0 || idx != -1 || sel != "" {
+		t.Errorf("empty rebuild = (len=%d, idx=%d, sel=%q), want (0, -1, \"\")", len(empty), idx, sel)
+	}
+	if len(allProg) != 1 || allProg[0] != prog {
+		t.Errorf("unrelated tab folders modified: %v", allProg)
+	}
+}
+
 func keys(m map[string]*Folder) []string {
 	var out []string
 	for k := range m {
