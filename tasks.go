@@ -13,8 +13,10 @@ import (
 // that out of task files, wrapper settings and the scripts they start.
 
 var (
+	taskExecRE    = regexp.MustCompile(`(?is)<Exec>(.*?)</Exec>`)
 	taskCommandRE = regexp.MustCompile(`(?is)<Command>(.*?)</Command>`)
 	taskArgsRE    = regexp.MustCompile(`(?is)<Arguments>(.*?)</Arguments>`)
+	taskDirRE     = regexp.MustCompile(`(?is)<WorkingDirectory>(.*?)</WorkingDirectory>`)
 	taskOffRE     = regexp.MustCompile(`(?is)<Settings>.*?<Enabled>\s*false\s*</Enabled>`)
 	percentVarRE  = regexp.MustCompile(`%([A-Za-z0-9_()]+)%`)
 	scriptArgRE   = regexp.MustCompile(`(?i)"([^"]+\.(?:ps1|cmd|bat|py|pyw|vbs|js))"|(\S+\.(?:ps1|cmd|bat|py|pyw|vbs|js))\b`)
@@ -49,21 +51,26 @@ func unXML(s string) string {
 
 // parseTask returns the command and arguments of every action in a task file, or
 // nothing if the task is turned off.
-func parseTask(text string) (cmds, args []string) {
+func parseTask(text string) (cmds, args, dirs []string) {
 	if taskOffRE.MatchString(text) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	c := taskCommandRE.FindAllStringSubmatch(text, 8)
-	a := taskArgsRE.FindAllStringSubmatch(text, 8)
-	for i, m := range c {
-		cmds = append(cmds, expandPercent(unXML(m[1])))
-		if i < len(a) {
-			args = append(args, expandPercent(unXML(a[i][1])))
-		} else {
-			args = append(args, "")
+	field := func(re *regexp.Regexp, block string) string {
+		if m := re.FindStringSubmatch(block); m != nil {
+			return expandPercent(unXML(m[1]))
 		}
+		return ""
 	}
-	return cmds, args
+	for _, e := range taskExecRE.FindAllStringSubmatch(text, 8) {
+		c := field(taskCommandRE, e[1])
+		if c == "" {
+			continue
+		}
+		cmds = append(cmds, c)
+		args = append(args, field(taskArgsRE, e[1]))
+		dirs = append(dirs, field(taskDirRE, e[1]))
+	}
+	return cmds, args, dirs
 }
 
 // scriptIn finds a script a command line starts, such as powershell -File x.ps1.

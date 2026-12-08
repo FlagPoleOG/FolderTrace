@@ -90,10 +90,11 @@ func installedByName(f *Folder, inv *Inventory) *App {
 func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 	f.Program = true
 	defer tidyOwner(f)
+	defer notLeftoverIfBlind(f)
 	evidence := func(s string) { f.Evidence = append(f.Evidence, s) }
 	days := int(now.Sub(f.Newest).Hours() / 24)
 	stale := !f.Newest.IsZero() && now.Sub(f.Newest) >= leftoverAge
-	empty := f.Files == 0 && f.Unreadable == 0
+	empty := f.Files == 0 && f.Unreadable == 0 && f.Links == 0
 	age := FormatAge(f.Newest, now)
 	changed := "Its files last changed " + age + "."
 	if f.Newest.IsZero() {
