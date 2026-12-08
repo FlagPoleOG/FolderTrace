@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -61,6 +62,11 @@ func showChoiceDialog(hwnd uintptr, mainText, bodyText string, choices []dialogC
 	put32(72, uint32(defaultID))                    // nDefaultButton
 	var pressed int32
 	r, _, _ := procTaskDialogIndirect.Call(uintptr(unsafe.Pointer(&cfg[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
+	runtime.KeepAlive(title)
+	runtime.KeepAlive(main)
+	runtime.KeepAlive(body)
+	runtime.KeepAlive(labels)
+	runtime.KeepAlive(buttons)
 	if r != 0 {
 		return 0, true
 	}
