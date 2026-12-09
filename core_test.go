@@ -279,6 +279,49 @@ func TestLinksArentFollowed(t *testing.T) {
 	if all[`Local\Holder`].Size != 0 {
 		t.Errorf("link's contents were counted: %d", all[`Local\Holder`].Size)
 	}
+	if v := all[`Local\Holder`].Verdict; v == VerdictEmpty || v == VerdictLeftover {
+		t.Errorf("a folder holding only a link was labelled %v", v)
+	}
+}
+
+func TestUnreadableIsNotGone(t *testing.T) {
+	dir := t.TempDir()
+	inner := filepath.Join(dir, "locked", "app")
+	_ = os.MkdirAll(inner, 0o755)
+	if exists(filepath.Join(dir, "missing")) {
+		t.Error("a missing path exists")
+	}
+	_ = os.Chmod(filepath.Join(dir, "locked"), 0)
+	defer os.Chmod(filepath.Join(dir, "locked"), 0o755)
+	if _, err := os.Stat(inner); err == nil {
+		t.Skip("permissions aren't enforced here (root?)")
+	}
+	if !exists(inner) {
+		t.Error("a path behind access denied counted as gone")
+	}
+}
+
+func TestPathUnderAFileIsGone(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "app.exe")
+	_ = os.WriteFile(file, nil, 0o644)
+	if exists(filepath.Join(file, "data")) {
+		t.Error("a path under a file counted as there")
+	}
+	if got := trimToExisting(file + " build 7"); got != file+" build 7" {
+		t.Errorf("a log path was cut back to a file: %q", got)
+	}
+}
+
+func TestSteamPathsStopAtTheGameFolder(t *testing.T) {
+	game := filepath.Join(t.TempDir(), "Hades II")
+	_ = os.MkdirAll(game, 0o755)
+	if got := trimToExisting(game + " (build 1234), mode=ro"); got != game {
+		t.Errorf("got %q", got)
+	}
+	gone := filepath.Join(game, "Old Game (build 1)")
+	if got := trimToExisting(gone); got != gone {
+		t.Errorf("a missing game folder was changed: %q", got)
+	}
 }
 
 func TestStoppingEarly(t *testing.T) {
@@ -1099,7 +1142,7 @@ func TestStartupTasksAndRunningNames(t *testing.T) {
 	for _, r := range u {
 		b = append(b, byte(r), byte(r>>8))
 	}
-	cmds, args := parseTask(decodeText(b))
+	cmds, args, _ := parseTask(decodeText(b))
 	if len(cmds) != 1 || cmds[0] != "powershell.exe" || scriptIn(args[0]) != script {
 		t.Fatalf("got %q %q", cmds, args)
 	}
@@ -1120,7 +1163,11 @@ func TestStartupTasksAndRunningNames(t *testing.T) {
 	if !found && filepath.Separator == '\\' {
 		t.Errorf("the script's folder wasn't found: %v", existingDirs(string(sb), isDir))
 	}
-	if c, _ := parseTask(`<Task><Settings><Enabled>false</Enabled></Settings><Actions><Exec><Command>x.exe</Command></Exec></Actions></Task>`); c != nil {
+	c2, a2, d2 := parseTask(`<Actions><Exec><Command>a.exe</Command></Exec><Exec><Command>b.bat</Command><Arguments>-x</Arguments><WorkingDirectory>D:\Srv</WorkingDirectory></Exec></Actions>`)
+	if len(c2) != 2 || a2[0] != "" || a2[1] != "-x" || d2[0] != "" || d2[1] != `D:\Srv` {
+		t.Errorf("actions mixed up: %q %q %q", c2, a2, d2)
+	}
+	if c, _, _ := parseTask(`<Task><Settings><Enabled>false</Enabled></Settings><Actions><Exec><Command>x.exe</Command></Exec></Actions></Task>`); c != nil {
 		t.Error("a turned-off task shouldn't count")
 	}
 	if got := winSWExecutable(`<service><executable>%BASE%\llama-server.exe</executable></service>`); !strings.HasSuffix(got, `llama-server.exe`) {
@@ -1307,4 +1354,38 @@ func keys(m map[string]*Folder) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// A folder whose own program is still where it ran from is In use, and the reason talks
+// about that program, not an uninstalled one its logs happen to mention.
+func TestLogsDontOutrankTheFolderOwnProgram(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "Tool")
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &Folder{Name: "updater", Rel: `Local\updater`, Path: filepath.Join(dir, "data"), Files: 2,
+		Newest: time.Now().Add(-90 * 24 * time.Hour), RanFrom: prog,
+		UsedBy: []logApp{{Name: "Medal", Path: `C:\Users\me\AppData\Local\Medal`}}}
+	Classify(f, &Inventory{}, time.Now())
+	if f.Verdict != VerdictInUse || strings.Contains(f.Why, "Medal") || strings.Contains(f.Owner, "Medal") {
+		t.Errorf("got %q %v: %s", f.Owner, f.Verdict, f.Why)
+	}
+}
+
+func TestOnlyTheRealWindowsFolderIsSkipped(t *testing.T) {
+	for path, want := range map[string]bool{
+		`C:\Windows\System32\notepad.exe`:     true,
+		`c:\windows\explorer.exe`:             true,
+		`D:\Games\Cool\Windows\Cool.exe`:      false,
+		`C:\Program Files\WindowsApps\x.exe`:  false,
+		`C:\Users\me\Desktop\Windows\app.exe`: false,
+	} {
+		if got := inWindowsFolder(path, `C:\WINDOWS`); got != want {
+			t.Errorf("%s: got %v", path, got)
+		}
+	}
+	if !inWindowsFolder(`E:\Win\x.exe`, `E:\Win\`) {
+		t.Error("Windows installed on another drive")
+	}
 }

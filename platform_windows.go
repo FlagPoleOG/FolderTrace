@@ -163,7 +163,7 @@ func regValues(k syscall.Handle) map[string]string {
 
 // exeDir pulls the folder out of a value like "C:\Apps\x.exe",0 or C:\Apps\x.exe --uninstall.
 func exeDir(s string) string {
-	s = strings.TrimSpace(os.ExpandEnv(s))
+	s = strings.TrimSpace(expandPercent(s))
 	if s == "" {
 		return ""
 	}
@@ -235,7 +235,7 @@ func readInstalledPrograms(inv *Inventory, roots []Root) {
 			if v, ok := regDWORD(s, "SystemComponent"); ok && v != 0 {
 				app.Hidden = true
 			}
-			installed := strings.TrimSpace(os.ExpandEnv(regString(s, "InstallLocation")))
+			installed := strings.TrimSpace(expandPercent(regString(s, "InstallLocation")))
 			installed = strings.Trim(installed, `"`)
 			if installed != "" && !tooBroad(installed, roots) {
 				app.Paths = append(app.Paths, installed)
@@ -254,6 +254,8 @@ func readInstalledPrograms(inv *Inventory, roots []Root) {
 				if !app.Hidden {
 					inv.Apps[i].Hidden = false // another entry with this name shows in Settings
 				}
+				inv.Apps[i].Paths = append(inv.Apps[i].Paths, app.Paths...)
+				inv.Apps[i].Broken = inv.Apps[i].Broken && app.Broken
 				continue
 			}
 			seen[key] = len(inv.Apps)
@@ -430,7 +432,7 @@ func lnkTarget(path string) string {
 
 func addShortcutTarget(inv *Inventory, name, target string, roots []Root) {
 	low := strings.ToLower(target)
-	if !strings.HasSuffix(low, ".exe") || strings.Contains(low, `\\windows\\`) {
+	if !strings.HasSuffix(low, ".exe") || inWindowsFolder(target, os.Getenv("SystemRoot")) {
 		return
 	}
 	dir := filepath.Dir(target)
@@ -863,24 +865,26 @@ func readTasks(inv *Inventory) {
 			if err != nil || len(b) > 256<<10 {
 				continue
 			}
-			cmds, args := parseTask(decodeText(b))
+			cmds, args, dirs := parseTask(decodeText(b))
 			var paths []string
 			for i, c := range cmds {
 				exe := strings.Trim(c, `"`)
+				text := args[i] + "\n" + dirs[i]
 				if hosts[strings.ToLower(filepath.Base(exe))] {
-					text := args[i]
 					if sc := scriptIn(args[i]); sc != "" {
-						if !filepath.IsAbs(sc) {
-							continue
+						if !filepath.IsAbs(sc) && dirs[i] != "" {
+							sc = filepath.Join(strings.Trim(dirs[i], `"`), sc)
 						}
-						if sb, err := os.ReadFile(sc); err == nil && len(sb) < 256<<10 {
+						if sb, err := os.ReadFile(sc); filepath.IsAbs(sc) && err == nil && len(sb) < 256<<10 {
 							text += "\n" + decodeText(sb)
 						}
 					}
 					paths = append(paths, existingDirs(text, isDir)...)
 				} else if d := exeDir(`"` + exe + `"`); d != "" {
 					paths = append(paths, d)
-					paths = append(paths, existingDirs(args[i], isDir)...)
+					paths = append(paths, existingDirs(text, isDir)...)
+				} else {
+					paths = append(paths, existingDirs(exe+"\n"+text, isDir)...)
 				}
 			}
 			var keep []string

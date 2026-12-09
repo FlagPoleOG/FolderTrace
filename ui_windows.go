@@ -1780,6 +1780,9 @@ func (u *winUI) deleteChecked() {
 	canceled := false
 	gone := map[*Folder]bool{}
 	for _, f := range picked {
+		if f.Loose || f.Verdict == VerdictWindows {
+			continue
+		}
 		res, why := recycle(u.hwnd, f.Path, f.Size)
 		switch res {
 		case recycled:

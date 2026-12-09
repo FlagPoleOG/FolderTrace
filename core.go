@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -87,6 +88,7 @@ type Folder struct {
 	Files      int
 	Newest     time.Time
 	Unreadable int
+	Links      int
 	Saves      bool
 	SaveHint   string
 	Profile    bool
@@ -118,6 +120,9 @@ func (f *Folder) Contains() string {
 	if f.Files == 0 {
 		if f.Unreadable > 0 {
 			return "Couldn't read"
+		}
+		if f.Links > 0 {
+			return "Only links"
 		}
 		return "Empty"
 	}
@@ -462,6 +467,7 @@ func measure(f *Folder, stop *atomic.Bool) {
 				return nil
 			}
 			if isLink(d) { // don't follow links, or files get counted twice
+				f.Links++
 				return nil
 			}
 			if d.IsDir() {
@@ -1137,7 +1143,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 	}
 	days := int(now.Sub(f.Newest).Hours() / 24)
 	stale := !f.Newest.IsZero() && now.Sub(f.Newest) >= leftoverAge
-	empty := f.Files == 0 && f.Unreadable == 0
+	empty := f.Files == 0 && f.Unreadable == 0 && f.Links == 0
 	age := FormatAge(f.Newest, now)
 	if f.Newest.IsZero() {
 		age = "at an unknown time"
@@ -1304,8 +1310,10 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence(namedBy)
 		evidence("Found in " + listedApp.Source)
 		noteHidden(f, listedApp)
-	case f.kb == nil && listed == "" && len(f.UsedBy) > 0:
+	case f.kb == nil && listed == "" && len(f.UsedBy) > 0 && !(f.RanFrom != "" && exists(f.RanFrom)):
 		// velopack's logs are full of Medal's install folder, so that's who it works for.
+		// If the folder's own program is still where it ran from, the rule for that
+		// explains it instead, so the Why doesn't name a program that's gone.
 		var names []string
 		installed := false
 		for _, u := range f.UsedBy {
@@ -1535,6 +1543,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence("Programs inside say they're made by " + who)
 	}
 	markEmpty(f, empty, days)
+	notLeftoverIfBlind(f)
 	if f.Unreadable > 0 {
 		evidence(fmt.Sprintf("%d items couldn't be read, so the size may be low", f.Unreadable))
 	}
@@ -1542,6 +1551,17 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence("Possible save data: " + f.SaveHint)
 	}
 	f.Advice = advice(f)
+}
+
+func notLeftoverIfBlind(f *Folder) {
+	if f.Files > 0 || (f.Unreadable == 0 && f.Links == 0) || f.Verdict != VerdictLeftover {
+		return
+	}
+	f.Verdict, f.Confidence = VerdictUnsure, "Medium"
+	f.Why = "FolderTrace couldn't look inside this folder (it's locked or only holds links to other places), so it can't tell whether anything in it is still used. " + f.Why
+	if f.Links > 0 {
+		f.Evidence = append(f.Evidence, fmt.Sprintf("Holds %d links or junctions to other folders", f.Links))
+	}
 }
 
 // markEmpty gives a folder with nothing in it its own label. Whatever owns it, there's
@@ -1728,7 +1748,7 @@ func advice(f *Folder) string {
 		if f.Profile {
 			return "Back this up before removing it. It looks like it holds a profile, with things like logins or history."
 		}
-		if f.Files == 0 {
+		if f.Files == 0 && f.Unreadable == 0 && f.Links == 0 {
 			return "Safe to review. There's nothing inside."
 		}
 		return "Worth reviewing. If you don't use " + owner + " anymore, this is a removal candidate. Check it and choose Delete checked to move it to the Recycle Bin."
@@ -1799,6 +1819,29 @@ func Scan(roots []Root, inv *Inventory, stop *atomic.Bool, report func(Progress)
 	return scanWith(listTargets(roots), Classify, inv, stop, report, product)
 }
 
+func measureAndClassify(f *Folder, classify func(*Folder, *Inventory, time.Time), inv *Inventory, now time.Time, stop *atomic.Bool, product func(*Folder)) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			f.Verdict, f.Confidence = VerdictUnsure, "Low"
+			if f.Loose {
+				f.Verdict = VerdictWindows
+			}
+			f.Why = fmt.Sprintf("FolderTrace hit an error reading this folder (%v), so it can't say who owns it.", r)
+			f.Advice = "Leave this unless you know what it is."
+			ok = true
+		}
+	}()
+	measure(f, stop)
+	if stop != nil && stop.Load() {
+		return false
+	}
+	if product != nil {
+		product(f)
+	}
+	classify(f, inv, now)
+	return true
+}
+
 func scanWith(targets []*Folder, classify func(*Folder, *Inventory, time.Time), inv *Inventory, stop *atomic.Bool, report func(Progress), product func(*Folder)) []*Folder {
 	now := time.Now()
 	jobs := make(chan *Folder)
@@ -1811,14 +1854,9 @@ func scanWith(targets []*Folder, classify func(*Folder, *Inventory, time.Time), 
 		go func() {
 			defer wg.Done()
 			for f := range jobs {
-				measure(f, stop)
-				if stop != nil && stop.Load() {
+				if !measureAndClassify(f, classify, inv, now, stop, product) {
 					continue
 				}
-				if product != nil {
-					product(f)
-				}
-				classify(f, inv, now)
 				mu.Lock()
 				finished = append(finished, f)
 				mu.Unlock()
@@ -2120,7 +2158,7 @@ func pathsInText(text string) []string {
 	for _, m := range steamPathRE.FindAllString(text, 20) {
 		p := strings.ReplaceAll(m, "/", `\`)
 		if !strings.HasSuffix(strings.ToLower(p), ".exe") {
-			add(p)
+			add(trimToExisting(p))
 		}
 	}
 	for _, m := range logPathRE.FindAllString(text, 40) {
@@ -2150,6 +2188,24 @@ func pathsInText(text string) []string {
 		}
 	}
 	return out
+}
+
+func trimToExisting(p string) string {
+	isDir := func(q string) bool {
+		fi, err := os.Stat(q)
+		return err == nil && fi.IsDir()
+	}
+	for q := p; !exists(q); {
+		i := strings.LastIndexByte(q, ' ')
+		if i <= strings.LastIndexByte(q, '\\') {
+			break
+		}
+		q = strings.TrimRight(q[:i], " ,(-")
+		if isDir(q) {
+			return q
+		}
+	}
+	return p
 }
 
 // logApp is a program in AppData that a folder's logs keep mentioning.
@@ -2404,7 +2460,17 @@ func appNamed(inv *Inventory, name string) *App {
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
-	return err == nil
+	return err == nil || errors.Is(err, fs.ErrPermission)
+}
+
+// inWindowsFolder reports whether a path is inside Windows' own folder (systemRoot,
+// normally C:\Windows). A game's own "Windows" build folder elsewhere doesn't count.
+func inWindowsFolder(path, systemRoot string) bool {
+	root := strings.TrimRight(strings.ToLower(systemRoot), `\`)
+	if root == "" {
+		root = `c:\windows`
+	}
+	return strings.HasPrefix(strings.ToLower(path), root+`\`)
 }
 
 // driveConnected reports whether a path's drive is plugged in. It's set per platform.
