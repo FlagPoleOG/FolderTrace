@@ -1355,3 +1355,37 @@ func keys(m map[string]*Folder) []string {
 	sort.Strings(out)
 	return out
 }
+
+// A folder whose own program is still where it ran from is In use, and the reason talks
+// about that program, not an uninstalled one its logs happen to mention.
+func TestLogsDontOutrankTheFolderOwnProgram(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "Tool")
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &Folder{Name: "updater", Rel: `Local\updater`, Path: filepath.Join(dir, "data"), Files: 2,
+		Newest: time.Now().Add(-90 * 24 * time.Hour), RanFrom: prog,
+		UsedBy: []logApp{{Name: "Medal", Path: `C:\Users\me\AppData\Local\Medal`}}}
+	Classify(f, &Inventory{}, time.Now())
+	if f.Verdict != VerdictInUse || strings.Contains(f.Why, "Medal") || strings.Contains(f.Owner, "Medal") {
+		t.Errorf("got %q %v: %s", f.Owner, f.Verdict, f.Why)
+	}
+}
+
+func TestOnlyTheRealWindowsFolderIsSkipped(t *testing.T) {
+	for path, want := range map[string]bool{
+		`C:\Windows\System32\notepad.exe`:     true,
+		`c:\windows\explorer.exe`:             true,
+		`D:\Games\Cool\Windows\Cool.exe`:      false,
+		`C:\Program Files\WindowsApps\x.exe`:  false,
+		`C:\Users\me\Desktop\Windows\app.exe`: false,
+	} {
+		if got := inWindowsFolder(path, `C:\WINDOWS`); got != want {
+			t.Errorf("%s: got %v", path, got)
+		}
+	}
+	if !inWindowsFolder(`E:\Win\x.exe`, `E:\Win\`) {
+		t.Error("Windows installed on another drive")
+	}
+}

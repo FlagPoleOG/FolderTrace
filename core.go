@@ -1310,10 +1310,12 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		evidence(namedBy)
 		evidence("Found in " + listedApp.Source)
 		noteHidden(f, listedApp)
-	case f.kb == nil && listed == "" && len(f.UsedBy) > 0:
+	case f.kb == nil && listed == "" && len(f.UsedBy) > 0 && !(f.RanFrom != "" && exists(f.RanFrom)):
 		// velopack's logs are full of Medal's install folder, so that's who it works for.
+		// If the folder's own program is still where it ran from, the rule for that
+		// explains it instead, so the Why doesn't name a program that's gone.
 		var names []string
-		installed := f.RanFrom != "" && exists(f.RanFrom)
+		installed := false
 		for _, u := range f.UsedBy {
 			name := u.Name
 			if a := appNamed(inv, u.Name); a != nil {
@@ -2459,6 +2461,16 @@ func appNamed(inv *Inventory, name string) *App {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil || errors.Is(err, fs.ErrPermission)
+}
+
+// inWindowsFolder reports whether a path is inside Windows' own folder (systemRoot,
+// normally C:\Windows). A game's own "Windows" build folder elsewhere doesn't count.
+func inWindowsFolder(path, systemRoot string) bool {
+	root := strings.TrimRight(strings.ToLower(systemRoot), `\`)
+	if root == "" {
+		root = `c:\windows`
+	}
+	return strings.HasPrefix(strings.ToLower(path), root+`\`)
 }
 
 // driveConnected reports whether a path's drive is plugged in. It's set per platform.

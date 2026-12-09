@@ -432,7 +432,7 @@ func lnkTarget(path string) string {
 
 func addShortcutTarget(inv *Inventory, name, target string, roots []Root) {
 	low := strings.ToLower(target)
-	if !strings.HasSuffix(low, ".exe") || strings.Contains(low, `\windows\`) {
+	if !strings.HasSuffix(low, ".exe") || inWindowsFolder(target, os.Getenv("SystemRoot")) {
 		return
 	}
 	dir := filepath.Dir(target)
