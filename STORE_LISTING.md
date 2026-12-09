@@ -48,8 +48,9 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 
 ## What's new in this version
 
-Fixed a bug where folders you moved to the Recycle Bin could stay visible in the list until you scanned again. Deleted folders now clear from the list and folder counts right away, even when sorted by Last changed or when Windows takes a moment to finish moving them.
-Includes 0.2.4 improvements: explains programs that hide themselves from Settings > Apps, counts Chromium/Electron Service Worker caches and Store app LocalCache/TempState as cache (while keeping LocalState protected), and notes when cleaned space was mostly cache.
+Safer labels: fixed several cases where a folder a program still uses could show as Likely leftover or Empty. Folders that only hold links to another drive, folders FolderTrace isn't allowed to read, and installs written with paths like %ProgramFiles% are no longer mistaken for leftovers.
+Better detection of scheduled tasks with more than one action or a working folder, Steam games named in logs, and programs with two install entries.
+One unreadable file can no longer close the app during a scan, and Windows and loose-file rows can never be removed, even by mistake.
 
 ## Search terms
 
