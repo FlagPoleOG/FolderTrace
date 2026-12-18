@@ -4,6 +4,12 @@ FolderTrace tells you which program each AppData folder belongs to, so you can f
 
 [Get it free on the Microsoft Store](https://apps.microsoft.com/detail/9NG4J9PKM2WC)
 
+## Quick start
+
+1. Install FolderTrace free from the [Microsoft Store](https://apps.microsoft.com/detail/9NG4J9PKM2WC).
+2. Open it from the Start menu. It starts scanning right away.
+3. When the scan finishes, you see your likely leftover folders, biggest first, each with the evidence behind its label.
+
 ![FolderTrace showing leftover AppData folders](docs/screenshot.png)
 
 *The screenshot uses the built-in demo with sample data.*
