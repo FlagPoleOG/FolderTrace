@@ -20,6 +20,8 @@ GOOS=windows GOARCH=amd64 go build -trimpath \
   -ldflags "-s -w -H=windowsgui -X main.Version=${VERSION%.0}" -o "$stage/FolderTrace.exe" .
 cp packaging/assets/*.png "$stage/assets/"
 mkdir -p "$stage/licenses"
+cp fonts/OFL.txt licenses/winget-pkgs.txt "$stage/licenses/"
+mkdir -p "$stage/licenses"
 cp licenses/winget-pkgs.txt "$stage/licenses/"
 cp fonts/OFL.txt "$stage/licenses/Archivo-OFL.txt"
 sed -e "s|__IDENTITY_NAME__|$IDENTITY_NAME|" -e "s|__PUBLISHER__|$PUBLISHER|" \
