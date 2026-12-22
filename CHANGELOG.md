@@ -14,7 +14,7 @@ Newest first.
 - Dim the color, and support for Windows' High Contrast colors.
 - The labels haven't changed.
 - **It says so when Windows deletes a folder for good.** Windows can offer that when the Recycle Bin can't take a folder. FolderTrace used to say it went to the Recycle Bin anyway. Now it checks the bin, and also says when a folder was already gone.
-- **Program paths inside JSON settings files are read right.** JSON doubles each backslash, and the old code only undid four in a row, so a JSON file that mentions Steam could make Steam look like the owner, and game paths weren't cut to the game's own folder. 0.2.6 and 0.2.5 have this bug too.
+- **Program paths inside JSON settings files are read right.** JSON doubles each backslash, and the old code only undid four in a row, so a JSON file that mentions Steam could make Steam look like the owner, and game paths weren't cut to the game's own folder.
 - Buttons redraw cleanly when they move.
 
 ## 0.2.6 (Dec 9, 2026)

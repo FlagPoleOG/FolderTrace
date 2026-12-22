@@ -1,6 +1,6 @@
 # FolderTrace Store listing
 
-A draft to paste into Partner Center. The Store version may differ until it's submitted. Written for 0.2.6, so check it against the app again when 0.3.1 ships.
+A draft to paste into Partner Center. The Store version may differ until it's submitted. Checked against version 0.3.1 on Dec 22, 2026.
 
 ## Product name
 
@@ -12,7 +12,7 @@ Utilities & tools
 
 ## Short description
 
-Find out which program each AppData folder belongs to, and which ones are left over from programs you removed.
+Find out which program every AppData folder belongs to. FolderTrace labels each one In use, Likely leftover or Not sure, shows the reason behind the label, and moves the leftovers you pick to the Recycle Bin. Free, no account, no ads.
 
 ## Description
 
@@ -30,7 +30,7 @@ Every label comes with the reason behind it, so you can decide for yourself. Fol
 
 When you're ready, check the leftovers and choose Delete checked. Folders go to the Recycle Bin, so you can put them back. Scanning never changes anything.
 
-FolderTrace is a small native Windows app. It runs entirely on your PC and has no account, ads, or tracking. It only goes online when you click Look it up, which opens a web search for the folder's name in your browser.
+FolderTrace is a small native Windows app. It runs entirely on your PC and has no account, ads, or tracking. Nothing in it goes online by itself. Look it up opens a web search for the folder's name in your browser, and that and the other links only open when you click them.
 
 More from Second Shift Software: DropTrace (free internet outage logger) and DropTrace Pro at secondshift.software.
 
@@ -48,37 +48,22 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 
 ## What's new in this version
 
-Safer labels: fixed several cases where a folder a program still uses could show as Likely leftover or Empty. Folders that only hold links to another drive, folders FolderTrace isn't allowed to read, and installs written with paths like %ProgramFiles% are no longer mistaken for leftovers.
-Better detection of scheduled tasks with more than one action or a working folder, Steam games named in logs, and programs with two install entries.
-One unreadable file can no longer close the app during a scan, and Windows and loose-file rows can never be removed, even by mistake.
+A new look, with a map of what's using the space. Every folder is a block as big as the room it takes, and leftovers stand out.
+Safer labels: folders that only hold links, folders FolderTrace isn't allowed to read, and installs written with paths like %ProgramFiles% are no longer mistaken for leftovers.
+Better detection of scheduled tasks, Steam games named in logs, and program paths in settings files.
+FolderTrace now checks the Recycle Bin after each removal, and tells you if Windows deleted a folder for good instead.
 
 ## Search terms
 
-AppData
+AppData cleaner
 leftover files
-disk cleanup
 uninstall leftovers
-folder size
-free up space
-storage cleaner
+free up disk space
+AppData folder
+clean AppData
+what is this folder
 
 The Store takes 7 terms, 30 characters each.
-
-## Other wording to choose from (drafted Dec 17, 2026)
-
-The live page showed no short description, search terms or feature list on Dec 17, so these fields are worth filling in either way. "No account, no ads" was checked against the app on Dec 22.
-
-**Short description:** Find out which program every AppData folder belongs to. FolderTrace labels each one In use, Likely leftover or Not sure, shows the reason behind the label, and moves the leftovers you pick to the Recycle Bin. Free, no account, no ads.
-
-**Search terms:** AppData cleaner, leftover files, uninstall leftovers, free up disk space, AppData folder, clean AppData, what is this folder
-
-**Features not in the list above:**
-
-- Checks installed programs, game libraries, shortcuts and publisher signatures
-- Windows and shared folders can't be selected for removal
-- Also checks Program Files for leftovers
-
-**What's new, short:** Safer labels: FolderTrace is more careful before calling a folder a leftover, and folders that are only links now show as Only links.
 
 ## Screenshot captions
 
@@ -96,7 +81,7 @@ The live page showed no short description, search terms or feature list on Dec 1
 
 ## runFullTrust justification (Submission options)
 
-FolderTrace is a Win32 desktop app packaged as MSIX, so it needs runFullTrust to run. It reads folder names, sizes and dates in the user's AppData and Program Files, plus the installed programs, services and game library files, to show which program owns each folder. It only removes folders the user checks and confirms, and sends them to the Recycle Bin. It has no network code; the only web access is a search link the user clicks.
+FolderTrace is a Win32 desktop app packaged as MSIX, so it needs runFullTrust to run. It reads folder names, sizes and dates in the user's AppData and Program Files, plus the installed programs, services and game library files, to show which program owns each folder. It only removes folders the user checks and confirms, and sends them to the Recycle Bin. It has no network code; the only web access is a search and a few links that open in the browser when the user clicks them.
 
 ## Copyright
 
