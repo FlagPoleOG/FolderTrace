@@ -1407,9 +1407,9 @@ func (u *winUI) deleteChecked() {
 	if r != 1 { // OK
 		return
 	}
-	var failed, refused []string
-	var freed, freedCache int64
-	canceled := false
+	var done cleanup
+	var freed int64
+	removed := 0
 	gone := map[*Folder]bool{}
 	for _, f := range picked {
 		if f.Loose || f.Verdict == VerdictWindows {
@@ -1419,17 +1419,33 @@ func (u *winUI) deleteChecked() {
 		switch res {
 		case recycled:
 			gone[f] = true
-			freed += f.Size
-			freedCache += f.CacheBytes
-			delete(u.checked, f.Path)
+			done.moved++
+			done.movedBytes += f.Size
+			done.cacheBytes += f.CacheBytes
+		case recycleForGood:
+			gone[f] = true
+			done.forGood = append(done.forGood, f.Rel)
+		case recycleUnsure:
+			gone[f] = true
+			done.unsure = append(done.unsure, f.Rel)
+		case recycleMissing:
+			gone[f] = true
+			done.missing = append(done.missing, f.Rel)
 		case recycleRefused:
-			refused = append(refused, f.Rel+" ("+why+")")
+			done.refused = append(done.refused, f.Rel+" ("+why+")")
 		case recycleCanceled:
-			canceled = true
+			done.canceled = true
 		default:
-			failed = append(failed, f.Rel)
+			done.failed = append(done.failed, f.Rel)
 		}
-		if canceled {
+		if gone[f] {
+			delete(u.checked, f.Path)
+			if res != recycleMissing {
+				freed += f.Size
+				removed++
+			}
+		}
+		if done.canceled {
 			break
 		}
 	}
@@ -1441,37 +1457,15 @@ func (u *winUI) deleteChecked() {
 	u.updateCounts()
 	u.rebuildView()
 	u.afterToggle()
-	noun := "folders"
-	if len(gone) == 1 {
-		noun = "folder"
-	}
-	msg := fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", len(gone), noun, FormatSize(freed))
-	if note := CacheNote(freed, freedCache); note != "" {
-		msg += " " + note
-	}
-	var problems []string
-	if canceled {
-		problems = append(problems, "You stopped it, so the rest were left alone.")
-	}
-	if len(refused) > 0 {
-		problems = append(problems, "Left alone because they can't go to the Recycle Bin, and FolderTrace never deletes permanently: "+strings.Join(refused, ", ")+".")
-	}
-	if len(failed) > 0 {
-		problems = append(problems, fmt.Sprintf("%d couldn't be removed, maybe because a program is using them: %s.", len(failed), strings.Join(failed, ", ")))
-	}
-	if len(gone) > 0 {
-		u.stats, _ = AddCleanup(u.dataDir, freed, len(gone))
+	if removed > 0 {
+		u.stats, _ = AddCleanup(u.dataDir, freed, removed)
 		u.invalidateAll()
 	}
-	if len(problems) == 0 {
-		u.setMsg(msg, false)
-		_, _, _ = procUpdateWindow.Call(u.hwnd)
-		if len(gone) > 0 {
-			u.askForReviewOnce()
-		}
-	} else {
-		u.setMsg(msg+" "+strings.Join(problems, " "), true)
-		_, _, _ = procUpdateWindow.Call(u.hwnd)
+	msg, problem := done.message()
+	u.setMsg(msg, problem)
+	_, _, _ = procUpdateWindow.Call(u.hwnd)
+	if !problem && removed > 0 {
+		u.askForReviewOnce()
 	}
 }
 

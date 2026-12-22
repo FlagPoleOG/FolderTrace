@@ -4,7 +4,7 @@ One short page on where the app stands. Read it first, and update it at the end 
 
 ## Now
 
-- **Source on `main`:** 0.3.0 (Dec 21, 2026), the new look, plus two small fixes since that aren't in a build yet. What the labels say and how they're decided hasn't changed from 0.2.6.
+- **Source on `main`:** 0.3.0 (Dec 21, 2026), the new look plus three fixes. The 0.3.0 test copy has all of it. What the labels say and how they're decided hasn't changed from 0.2.6.
 - **0.2.6 can still ship on its own:** `git checkout 6dab600`. It's built and its tests pass. It has the JSON settings bug that `main` has fixed.
 - **On the Microsoft Store:** 0.2.5 as of Dec 10, 2026.
 
@@ -15,7 +15,7 @@ One short page on where the app stands. Read it first, and update it at the end 
    - Compare the Likely leftover and Not sure counts with 0.2.5.
    - A program that runs from a folder in AppData without being in Windows' installed list, such as llama.cpp, shows In use.
    - A folder that only holds a junction shows "Only links", not Empty.
-   - One throwaway folder goes to the Recycle Bin and comes back.
+   - One throwaway folder goes to the Recycle Bin and comes back. FolderTrace should say "Moved 1 folder". It now looks in the bin to check, and that has only been tried with made-up bin records.
 3. **Send it to the Store** with the Spanish, Portuguese, German and French listings, after a test on a clean Windows install.
 4. **When 0.3.0 ships,** replace `docs/screenshot.png` and the Store screenshots. They and the Store listing still show 0.2.6.
 
@@ -34,7 +34,7 @@ One short page on where the app stands. Read it first, and update it at the end 
 ## Known gaps
 
 - **The evidence list isn't on screen.** A folder's card shows why and what to do. The full evidence is only in the CSV from Save report.
-- **Windows can still offer a permanent delete.** If it finds it can't recycle a folder after FolderTrace's own checks passed, Windows asks first. If the person says yes, FolderTrace counts the folder as moved to the Recycle Bin, because it only checks that the folder is gone.
+- **Windows can still offer a permanent delete.** If it finds it can't recycle a folder after FolderTrace's own checks passed, Windows asks first. If the person says yes, FolderTrace says the folder was deleted for good.
 - **No test stops networking code from being added,** though there is none today.
 - No GitHub releases or tags exist for any version.
 

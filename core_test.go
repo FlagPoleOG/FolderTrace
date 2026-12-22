@@ -239,7 +239,7 @@ func TestSourceHasNoWayToDelete(t *testing.T) {
 				t.Error("recycle_windows.go must always use the Recycle Bin")
 			}
 			// It checks the Recycle Bin can take a folder first, and checks what Windows reported.
-			for _, need := range []string{"recycleBinRefusal(path, size)", "NukeOnDelete", "op.fAnyAborted", "ret != 0"} {
+			for _, need := range []string{"recycleBinRefusal(path, size)", "NukeOnDelete", "op.fAnyAborted", "ret != 0", "whereItWent(bins, before, readable,"} {
 				if !strings.Contains(string(data), need) {
 					t.Errorf("recycle_windows.go lost its %s check", need)
 				}

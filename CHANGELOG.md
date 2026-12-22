@@ -2,17 +2,15 @@
 
 Newest first.
 
-## Not in a build yet
-
-- **Program paths inside JSON settings files are read right.** JSON doubles each backslash, and the old code only undid four in a row, so a JSON file that mentions Steam could make Steam look like the owner, and game paths weren't cut to the game's own folder. 0.2.6 and 0.2.5 have this bug too.
-- Buttons redraw cleanly when they move.
-
-## 0.3.0 (Dec 21, 2026)
+## 0.3.0 (not released yet)
 
 - **A new look, with a map of what's using the space.** Every folder is a block as big as the room it takes, and leftovers stand out as white folders.
 - The list shows each folder's path and a size bar, and the picked folder gets its own card with why and what to do.
 - Dim the color, and support for Windows' High Contrast colors.
 - The labels haven't changed.
+- **It says so when Windows deletes a folder for good.** Windows can offer that when the Recycle Bin can't take a folder. FolderTrace used to say it went to the Recycle Bin anyway. Now it checks the bin, and also says when a folder was already gone.
+- **Program paths inside JSON settings files are read right.** JSON doubles each backslash, and the old code only undid four in a row, so a JSON file that mentions Steam could make Steam look like the owner, and game paths weren't cut to the game's own folder. 0.2.6 and 0.2.5 have this bug too.
+- Buttons redraw cleanly when they move.
 
 ## 0.2.6 (Dec 9, 2026)
 

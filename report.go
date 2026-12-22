@@ -215,7 +215,7 @@ func SaveUseMarks(dir string, m UseMarks) error {
 
 // ---- Cleanup stats & UI settings ----
 
-// Stats tracks cumulative space and folder count moved to the Recycle Bin.
+// Stats tracks the total space and number of folders removed.
 type Stats struct {
 	CleanedBytes int64 `json:"cleaned_bytes"`
 	CleanedCount int   `json:"cleaned_count"`

@@ -49,6 +49,9 @@ const (
 	recycleFailed
 	recycleCanceled
 	recycleRefused // the Recycle Bin can't take it, so it was left alone
+	recycleForGood // Windows deleted it, and it isn't in the Recycle Bin
+	recycleUnsure  // it's gone, but the Recycle Bin couldn't be read
+	recycleMissing // it was gone before FolderTrace did anything
 )
 
 // recycleBinRefusal says why a folder can't go to the Recycle Bin, or "" if it can.
@@ -116,8 +119,11 @@ func regDWORD(k syscall.Handle, name string) (uint32, bool) {
 // recycle moves one folder to the Recycle Bin. Windows shows its own progress, and asks
 // for administrator permission itself when a folder needs it. If Windows still finds it
 // can't recycle something, it asks before deleting it for good, so nothing is lost
-// without a second yes.
+// without a second yes. The result says which of the two happened.
 func recycle(hwnd uintptr, path string, size int64) (recycleResult, string) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return recycleMissing, ""
+	}
 	if why := recycleBinRefusal(path, size); why != "" {
 		return recycleRefused, why
 	}
@@ -127,9 +133,11 @@ func recycle(hwnd uintptr, path string, size int64) (recycleResult, string) {
 	}
 	from = append(from, 0) // the list ends with two zeros
 	op := shFileOp{hwnd: hwnd, wFunc: foDelete, pFrom: &from[0], fFlags: fofAllowUndo | fofNoConfirm | fofWantNukeWar}
+	bins := recycleBins()
+	before, readable := binRecords(bins)
 	ret, _, _ := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
 	if waitUntilGone(path, ret == 0 && op.fAnyAborted == 0) {
-		return recycled, ""
+		return whereItWent(bins, before, readable, filepath.Base(path)), ""
 	}
 	switch {
 	case op.fAnyAborted != 0:
@@ -138,6 +146,55 @@ func recycle(hwnd uintptr, path string, size int64) (recycleResult, string) {
 		return recycleFailed, ""
 	}
 	return recycleFailed, "" // Windows said yes but the folder is still there
+}
+
+// recycleBins returns this person's Recycle Bin folder on every fixed drive, or none if
+// Windows won't say who they are.
+func recycleBins() []string {
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return nil
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return nil
+	}
+	sid, err := user.User.Sid.String()
+	if err != nil {
+		return nil
+	}
+	var bins []string
+	mask, _, _ := procGetLogicalDrives.Call()
+	for i := 0; i < 26; i++ {
+		if mask&(1<<i) == 0 {
+			continue
+		}
+		root := string(rune('A'+i)) + `:\`
+		if t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(wstr(root)))); t == driveFixed {
+			bins = append(bins, root+`$Recycle.Bin\`+sid)
+		}
+	}
+	return bins
+}
+
+// whereItWent looks for a folder that's gone in the Recycle Bin. It retries briefly in
+// case Windows is still writing the record.
+func whereItWent(bins []string, before map[string]bool, readable bool, name string) recycleResult {
+	ok := false
+	for try := 0; try < 20; try++ {
+		if try > 0 {
+			time.Sleep(25 * time.Millisecond)
+		}
+		var found bool
+		if found, ok = newInBin(bins, before, name); found {
+			return recycled
+		}
+	}
+	if len(bins) == 0 || !readable || !ok {
+		return recycleUnsure
+	}
+	return recycleForGood
 }
 
 // waitUntilGone checks whether path no longer exists on disk. When Windows reports
