@@ -255,9 +255,11 @@ func AddCleanup(dir string, freed int64, count int) (Stats, error) {
 	return s, writeWithBackup(statsPath(dir), data)
 }
 
-// Settings holds local UI preferences (currently theme mode: "auto", "light", or "dark").
+// Settings holds local UI preferences (theme mode: "auto", "light", or "dark", and
+// whether the color across the top is turned down).
 type Settings struct {
 	Theme string `json:"theme,omitempty"`
+	Dim   bool   `json:"dim,omitempty"`
 }
 
 func settingsPath(dir string) string { return filepath.Join(dir, "settings.json") }
@@ -268,8 +270,11 @@ func LoadSettings(dir string) Settings {
 	}
 	var s Settings
 	data, err := readWithBackup(settingsPath(dir))
-	if err != nil || json.Unmarshal(data, &s) != nil || (s.Theme != "light" && s.Theme != "dark") {
+	if err != nil || json.Unmarshal(data, &s) != nil {
 		return Settings{Theme: "auto"}
+	}
+	if s.Theme != "light" && s.Theme != "dark" {
+		s.Theme = "auto"
 	}
 	return s
 }

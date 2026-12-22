@@ -60,3 +60,5 @@ FolderTrace is made by one person as [Second Shift Software](https://secondshift
 ## License
 
 MIT
+
+The headings use [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License (`fonts/OFL.txt`).

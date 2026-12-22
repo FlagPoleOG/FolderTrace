@@ -1892,9 +1892,9 @@ type Summary struct {
 const (
 	colPick = iota
 	colOwner
-	colStatus
 	colSize
 	colChanged
+	colStatus
 	colFolder
 )
 

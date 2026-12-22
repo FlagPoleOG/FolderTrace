@@ -88,6 +88,15 @@ var (
 	procTrackPopupMenu         = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu            = user32.NewProc("DestroyMenu")
 	procGetWindowRect          = user32.NewProc("GetWindowRect")
+	procGetWindowLongPtrW      = user32.NewProc("GetWindowLongPtrW")
+	procSystemParametersInfoW  = user32.NewProc("SystemParametersInfoW")
+	procGetSysColor            = user32.NewProc("GetSysColor")
+	procScreenToClient         = user32.NewProc("ScreenToClient")
+	procSetTimer               = user32.NewProc("SetTimer")
+	procKillTimer              = user32.NewProc("KillTimer")
+	procGetFocus               = user32.NewProc("GetFocus")
+	procImageListCreate        = comctl32.NewProc("ImageList_Create")
+	procImageListDestroy       = comctl32.NewProc("ImageList_Destroy")
 )
 
 const (
@@ -103,10 +112,12 @@ const (
 	wmNotify        = 0x004E
 	wmCommand       = 0x0111
 	wmCtlColorEdit  = 0x0133
+	wmTimer         = 0x0113
 	wmMouseMove     = 0x0200
 	wmLButtonDown   = 0x0201
 	wmLButtonDbl    = 0x0203
 	wmMouseLeave    = 0x02A3
+	wmMouseWheel    = 0x020A
 	wmDpiChanged    = 0x02E0
 	wmApp           = 0x8000
 	wmScanProgress  = wmApp + 1
@@ -122,7 +133,7 @@ const (
 	swHide, swShow                = 0, 5
 	emSetCueBanner                = 0x1501
 	enChange                      = 0x0300
-	enKillFocus                   = 0x0200
+	enSetFocus, enKillFocus       = 0x0100, 0x0200
 
 	dtLeft, dtCenter, dtRight = 0, 1, 2
 	dtVCenter, dtSingleLine   = 4, 0x20
@@ -157,10 +168,13 @@ const (
 )
 
 const (
-	kindSeg = iota
-	kindPrimary
-	kindSecondary
-	kindCheck
+	kindTab       = iota // AppData and Program Files, on the color field
+	kindField            // an outlined button on the color field
+	kindFilter           // a pill that also explains the marks on the map
+	kindPrimary          // the one thing to do next
+	kindSecondary        // outlined in the accent
+	kindToggle           // outlined in the accent, solid when it's on
+	kindMark             // Right and Wrong: quiet until picked
 )
 
 const (
@@ -194,6 +208,8 @@ const (
 	idThemeAuto
 	idThemeLight
 	idThemeDark
+	idThemeDim
+	idSortFolder
 )
 
 type winRect struct{ l, t, r, b int32 }
@@ -339,16 +355,6 @@ func send(h uintptr, msg uint32, w, l uintptr) uintptr {
 	return r
 }
 
-type palette struct {
-	bg, panel, ink, muted, line, track, accent, accentInk, up, warn, unk, down uint32
-	dark                                                                       bool
-}
-
-var lightTheme = palette{bg: 0xF0F3F5, panel: 0xFFFFFF, ink: 0x14222C, muted: 0x51616D, line: 0xC8D2D9, track: 0xDAE2E7,
-	accent: 0x17506E, accentInk: 0xFFFFFF, up: 0x17744A, warn: 0x9A5700, unk: 0x5F6E78, down: 0xC02E25}
-var darkTheme = palette{bg: 0x172229, panel: 0x1F2D35, ink: 0xE9EFF2, muted: 0xA3B2BC, line: 0x3A4B56, track: 0x2E3E48,
-	accent: 0x7CC0E3, accentInk: 0x0F222C, up: 0x54C991, warn: 0xF2B65C, unk: 0xA9B7C0, down: 0xFF8378, dark: true}
-
 func colorRef(c uint32) uintptr { return uintptr((c>>16)&0xFF | c&0xFF00 | (c&0xFF)<<16) }
 
 func systemUsesDark() bool {
@@ -369,24 +375,37 @@ type control struct {
 	id    int
 	kind  int
 	text  string
+	count string // beside a filter's name
 	on    bool
 	hover bool
 	orig  uintptr
 }
 
-var colTitles = []string{"☐", "Belongs to", "Status", "Size", "Last changed", "Folder"}
+var colTitles = []string{"", "Belongs to", "Size", "Last changed", "Status", "Folder"}
 
 type winUI struct {
-	hwnd, instance, list, header, listOrig uintptr
-	search, note                           uintptr
-	dpi, width, height                     int32
-	theme                                  palette
-	bgBrush, editBrush                     uintptr
-	fH2, fFig, fBody, fBold, fSmall        uintptr
-	controls                               map[int]*control
-	byHwnd                                 map[uintptr]*control
+	hwnd, instance, list, header uintptr
+	listOrig, headOrig           uintptr
+	search, note                 uintptr
+	dpi, width, height           int32
+	theme                        palette
+	c                            canvas
+	measureDC, editBrush         uintptr
+	fBody                        uintptr // for the edit boxes and what screen readers see
+	rowImages                    uintptr // an empty picture that sets the row height
+	controls                     map[int]*control
+	byHwnd                       map[uintptr]*control
 
-	rcStats, rcList, rcDetails winRect
+	// Places, in 100% pixels.
+	w, h, fieldH, caseX, caseW, listW float64
+	rowsY, rowsH, barY, barH          float64
+	caseBtnY, caseMarkY, pillPad      float64
+	searchBox, noteBox                [4]float64 // x, y, width, height
+	cols                              [6]float64
+	barText                           []string
+	tiles                             []tile
+	hoverTile                         int     // the block under the mouse, or -1
+	caseScroll, caseMost              float64 // the folder card, when its text is long
 
 	dataDir  string
 	marks    Marks
@@ -400,6 +419,7 @@ type winUI struct {
 	tab      int             // idTabApp or idTabProg
 	view     []*Folder
 	sum      Summary
+	biggest  int64 // the biggest folder in view, for the size bars
 	warns    []string
 	selPath  string
 
@@ -414,6 +434,7 @@ type winUI struct {
 	progMu       sync.Mutex
 	prog         Progress
 	stage        string
+	step         int // which of the three parts of a scan is running
 	progPending  atomic.Bool
 	scanResult   []*Folder
 	scanInv      *Inventory
@@ -436,7 +457,7 @@ func (u *winUI) S(v int32) int32 { return v * u.dpi / 96 }
 
 func runUI() {
 	runtime.LockOSThread()
-	u := &winUI{checked: map[string]bool{}, controls: map[int]*control{}, byHwnd: map[uintptr]*control{}, filter: idLeftover, tab: idTabApp, sortCol: colSize, dpi: 96, now: time.Now()}
+	u := &winUI{checked: map[string]bool{}, controls: map[int]*control{}, byHwnd: map[uintptr]*control{}, filter: idLeftover, tab: idTabApp, sortCol: colSize, dpi: 96, hoverTile: -1, now: time.Now()}
 	u.dataDir = DataDir()
 	u.marks = LoadMarks(u.dataDir)
 	u.uses = LoadUseMarks(u.dataDir)
@@ -451,6 +472,8 @@ func runUI() {
 			u.dpi = int32(d)
 		}
 	}
+	startGDIPlus()
+	loadFonts()
 	u.loadTheme()
 	var large, small uintptr
 	if exe, err := os.Executable(); err == nil {
@@ -478,8 +501,8 @@ func runUI() {
 		}
 	}
 	u.applyTitleBar()
-	u.makeFonts()
 	u.createControls()
+	u.makeFonts()
 	u.applyListTheme()
 	u.layout()
 	_, _, _ = procShowWindow.Call(hwnd, swShow)
@@ -501,23 +524,32 @@ func runUI() {
 }
 
 func (u *winUI) loadTheme() {
-	dark := systemUsesDark()
-	switch u.settings.Theme {
-	case "dark":
-		dark = true
-	case "light":
-		dark = false
+	var hc palette
+	high := systemHighContrast()
+	if high {
+		hc = hcPalette(sysColor(5), sysColor(8), sysColor(13), sysColor(14))
 	}
-	u.theme = lightTheme
-	if dark {
-		u.theme = darkTheme
-	}
-	if u.bgBrush != 0 {
-		_, _, _ = procDeleteObject.Call(u.bgBrush)
+	u.theme = choosePalette(u.settings.Theme, u.settings.Dim, systemUsesDark(), high, hc)
+	u.c.dropBrushes()
+	if u.editBrush != 0 {
 		_, _, _ = procDeleteObject.Call(u.editBrush)
 	}
-	u.bgBrush, _, _ = procCreateSolidBrush.Call(colorRef(u.theme.bg))
-	u.editBrush, _, _ = procCreateSolidBrush.Call(colorRef(u.theme.panel))
+	u.editBrush, _, _ = procCreateSolidBrush.Call(colorRef(u.theme.surface))
+}
+
+func systemHighContrast() bool {
+	hc := struct {
+		size, flags uint32
+		scheme      uintptr
+	}{}
+	hc.size = uint32(unsafe.Sizeof(hc))
+	r, _, _ := procSystemParametersInfoW.Call(0x0042, uintptr(hc.size), uintptr(unsafe.Pointer(&hc)), 0) // SPI_GETHIGHCONTRAST
+	return r != 0 && hc.flags&1 != 0
+}
+
+func sysColor(i uintptr) uint32 {
+	r, _, _ := procGetSysColor.Call(i)
+	return uint32(colorRef(uint32(r))) // the same swap of red and blue works both ways
 }
 
 func (u *winUI) applyTheme() {
@@ -543,14 +575,32 @@ func (u *winUI) setThemeMode(mode string) {
 	u.applyTheme()
 }
 
+// applyTitleBar colors the title bar to match the field. Windows 11 takes any
+// color. Windows 10 refuses, and gets its plain dark or light bar.
 func (u *winUI) applyTitleBar() {
-	var dark uint32
-	if u.theme.dark {
-		dark = 1
+	if procDwmSetWindowAttribute.Find() != nil {
+		return
 	}
-	if procDwmSetWindowAttribute.Find() == nil {
-		_, _, _ = procDwmSetWindowAttribute.Call(u.hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4)
+	set := func(attr uintptr, v uint32) bool {
+		r, _, _ := procDwmSetWindowAttribute.Call(u.hwnd, attr, uintptr(unsafe.Pointer(&v)), 4)
+		return int32(r) >= 0
 	}
+	t := u.theme
+	const windowsOwn = 0xFFFFFFFF
+	caption, text := uint32(colorRef(t.field)), uint32(colorRef(t.fieldInk))
+	if t.hc {
+		caption, text = windowsOwn, windowsOwn
+	}
+	dark := t.dark
+	if set(35, caption) && !t.hc {
+		dark = t.fieldDark() // picks light or dark window buttons
+	}
+	set(36, text)
+	var d uint32
+	if dark {
+		d = 1
+	}
+	set(20, d)
 }
 
 func (u *winUI) applyListTheme() {
@@ -562,35 +612,30 @@ func (u *winUI) applyListTheme() {
 		_, _, _ = procSetWindowTheme.Call(u.list, uintptr(unsafe.Pointer(wstr(name))), 0)
 	}
 	t := u.theme
-	send(u.list, lvmSetBkColor, 0, colorRef(t.panel))
-	send(u.list, lvmSetTextBkColor, 0, colorRef(t.panel))
+	send(u.list, lvmSetBkColor, 0, colorRef(t.bg))
+	send(u.list, lvmSetTextBkColor, 0, colorRef(t.bg))
 	send(u.list, lvmSetTextColor, 0, colorRef(t.ink))
 }
 
-func (u *winUI) makeFont(face string, size, weight int32) uintptr {
-	h, _, _ := procCreateFontW.Call(uintptr(int64(-int64(u.S(size)))), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0,
-		uintptr(unsafe.Pointer(wstr(face))))
-	return h
-}
-
 func (u *winUI) makeFonts() {
-	for _, f := range []uintptr{u.fH2, u.fFig, u.fBody, u.fBold, u.fSmall} {
-		if f != 0 {
-			_, _, _ = procDeleteObject.Call(f)
-		}
+	if u.fBody != 0 {
+		_, _, _ = procDeleteObject.Call(u.fBody)
 	}
-	u.fH2 = u.makeFont("Bahnschrift SemiBold", 22, 600)
-	u.fFig = u.makeFont("Bahnschrift SemiBold", 24, 600)
-	u.fBody = u.makeFont("Segoe UI", 15, 400)
-	u.fBold = u.makeFont("Segoe UI Semibold", 15, 600)
-	u.fSmall = u.makeFont("Segoe UI", 13, 400)
+	u.fBody, _, _ = procCreateFontW.Call(uintptr(int64(-int64(u.S(15)))), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
+		uintptr(unsafe.Pointer(wstr(body))))
 	for _, c := range u.controls {
 		send(c.hwnd, wmSetFont, u.fBody, 1)
 	}
 	for _, e := range []uintptr{u.search, u.note, u.list} {
-		if e != 0 {
-			send(e, wmSetFont, u.fBody, 1)
-		}
+		send(e, wmSetFont, u.fBody, 1)
+	}
+	// A list row is as tall as its small pictures, so an empty one makes room for
+	// two lines.
+	old := u.rowImages
+	u.rowImages, _, _ = procImageListCreate.Call(1, uintptr(u.S(rowH)), 0, 1, 1)
+	send(u.list, 0x1003, 1, u.rowImages) // LVM_SETIMAGELIST, small
+	if old != 0 {
+		_, _, _ = procImageListDestroy.Call(old)
 	}
 }
 
@@ -624,53 +669,30 @@ var buttonProc = syscall.NewCallback(func(hwnd, msg, wParam, lParam uintptr) uin
 	return r
 })
 
-var listProc = syscall.NewCallback(func(hwnd, msg, wParam, lParam uintptr) uintptr {
+// headProc draws the strip of column names and gives it its height.
+var headProc = syscall.NewCallback(func(hwnd, msg, wParam, lParam uintptr) uintptr {
 	u := theUI
-	if uint32(msg) == wmNotify {
-		from := *(*uintptr)(ptr(lParam))
-		code := *(*uint32)(ptr(lParam + 16))
-		if from == u.header && code == nmCustomDraw {
-			switch *(*uint32)(ptr(lParam + 24)) {
-			case 1:
-				// Paint the whole strip, so the area past the last column isn't left white.
-				u.fill(*(*uintptr)(ptr(lParam + 32)), *(*winRect)(ptr(lParam + 40)), u.theme.panel)
-				return 0x20 | 0x10
-			case 2:
-				// Windows paints the strip past the last column white in dark mode, so
-				// cover it once everything else is drawn.
-				hdc := *(*uintptr)(ptr(lParam + 32))
-				var last, all winRect
-				send(u.header, 0x1207, uintptr(len(colTitles)-1), uintptr(unsafe.Pointer(&last)))
-				_, _, _ = procGetClientRect.Call(u.header, uintptr(unsafe.Pointer(&all)))
-				if last.r < all.r {
-					u.fill(hdc, winRect{last.r, all.t, all.r, all.b}, u.theme.panel)
-				}
-				return 0
-			case 0x10001:
-				hdc := *(*uintptr)(ptr(lParam + 32))
-				rc := *(*winRect)(ptr(lParam + 40))
-				item := int(*(*uintptr)(ptr(lParam + 56)))
-				u.fill(hdc, rc, u.theme.panel)
-				if item < len(colTitles) {
-					title := colTitles[item]
-					if item == u.sortCol {
-						if u.sortAsc {
-							title += " ▲"
-						} else {
-							title += " ▼"
-						}
-					}
-					text := rc
-					text.l += u.S(6)
-					text.b--
-					u.text(hdc, title, u.fBold, u.theme.ink, text, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-				}
-				u.fill(hdc, winRect{rc.l, rc.b - 1, rc.r, rc.b}, u.theme.line)
-				return 4
-			}
+	switch uint32(msg) {
+	case wmEraseBkgnd:
+		return 1
+	case wmPaint:
+		var ps paintStruct
+		dc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		var all winRect
+		_, _, _ = procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&all)))
+		if all.w() > 0 && all.h() > 0 {
+			u.drawListHead(dc, all)
 		}
+		_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		return 0
 	}
-	r, _, _ := procCallWindowProcW.Call(u.listOrig, hwnd, msg, wParam, lParam)
+	r, _, _ := procCallWindowProcW.Call(u.headOrig, hwnd, msg, wParam, lParam)
+	if uint32(msg) == 0x1205 && lParam != 0 { // HDM_LAYOUT: a RECT and a WINDOWPOS
+		lay := (*[2]uintptr)(ptr(lParam))
+		h := u.S(headH)
+		(*winRect)(ptr(lay[0])).t = h
+		*(*int32)(ptr(lay[1] + 28)) = h
+	}
 	return r
 })
 
@@ -687,28 +709,28 @@ func (u *winUI) addButton(id, kind int, text string) *control {
 
 func (u *winUI) addEdit(id int, cue string) uintptr {
 	h, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(wstr("EDIT"))), uintptr(unsafe.Pointer(wstr(""))),
-		wsChild|wsVisible|wsTabStop|wsBorder|esAutoHScroll, 0, 0, 10, 10, u.hwnd, uintptr(id), u.instance, 0)
+		wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, u.hwnd, uintptr(id), u.instance, 0)
 	send(h, wmSetFont, u.fBody, 1)
 	send(h, emSetCueBanner, 1, uintptr(unsafe.Pointer(wstr(cue))))
 	return h
 }
 
 func (u *winUI) createControls() {
-	u.addButton(idTabApp, kindSeg, "AppData").on = true
-	u.addButton(idTabProg, kindSeg, "Program Files")
-	u.addButton(idLeftover, kindSeg, "Left over").on = true
-	u.addButton(idUnsure, kindSeg, "Not sure")
-	u.addButton(idEmpty, kindSeg, "Empty")
-	u.addButton(idAll, kindSeg, "Everything")
-	u.addButton(idRescan, kindSecondary, "Scan again")
-	u.addButton(idStop, kindSecondary, "Stop")
-	u.addButton(idMore, kindSecondary, "•••")
+	u.addButton(idTabApp, kindTab, "AppData").on = true
+	u.addButton(idTabProg, kindTab, "Program Files")
+	u.addButton(idLeftover, kindFilter, "Left over").on = true
+	u.addButton(idUnsure, kindFilter, "Not sure")
+	u.addButton(idEmpty, kindFilter, "Empty")
+	u.addButton(idAll, kindFilter, "Everything")
+	u.addButton(idRescan, kindField, "Scan again")
+	u.addButton(idStop, kindField, "Stop")
+	u.addButton(idMore, kindField, "•••")
 	u.addButton(idOpen, kindPrimary, "Open folder")
 	u.addButton(idLookup, kindSecondary, "Look it up")
-	u.addButton(idUseThis, kindSeg, "I use this")
+	u.addButton(idUseThis, kindToggle, "I use this")
 	u.addButton(idDelete, kindPrimary, "Delete checked")
-	u.addButton(idRight, kindSeg, "Right")
-	u.addButton(idWrong, kindSeg, "Wrong")
+	u.addButton(idRight, kindMark, "Right")
+	u.addButton(idWrong, kindMark, "Wrong")
 	u.search = u.addEdit(idSearch, "Search")
 	u.note = u.addEdit(idNote, "What is it really? (optional)")
 
@@ -725,7 +747,10 @@ func (u *winUI) createControls() {
 		send(h, lvmInsertColumnW, uintptr(i), uintptr(unsafe.Pointer(&col)))
 	}
 	u.header = send(h, lvmGetHeader, 0, 0)
-	u.listOrig, _, _ = procSetWindowLongPtrW.Call(h, gwlpWndProc, listProc)
+	// The columns fill the list exactly, so there's nothing to drag.
+	st, _, _ := procGetWindowLongPtrW.Call(u.header, ^uintptr(15))
+	_, _, _ = procSetWindowLongPtrW.Call(u.header, ^uintptr(15), st|0x800) // HDS_NOSIZING
+	u.headOrig, _, _ = procSetWindowLongPtrW.Call(u.header, gwlpWndProc, headProc)
 }
 
 func (u *winUI) move(h uintptr, r winRect) {
@@ -738,118 +763,6 @@ func (u *winUI) show(h uintptr, on bool) {
 		cmd = swShow
 	}
 	_, _, _ = procShowWindow.Call(h, cmd)
-}
-
-func (u *winUI) layout() {
-	var rc winRect
-	_, _, _ = procGetClientRect.Call(u.hwnd, uintptr(unsafe.Pointer(&rc)))
-	u.width, u.height = rc.r, rc.b
-	if u.width == 0 || u.list == 0 {
-		return
-	}
-	m := u.S(20)
-	bw, bh := u.S(120), u.S(34)
-	has := !u.scanning || len(u.all) > 0
-	// Top row: title, the two tabs, then Scan again and the menu.
-	top := u.S(14)
-	r := u.width - m
-	mw := u.S(46)
-	u.move(u.controls[idMore].hwnd, winRect{r - mw, top, r, top + bh})
-	u.move(u.controls[idRescan].hwnd, winRect{r - mw - u.S(8) - bw, top, r - mw - u.S(8), top + bh})
-	u.move(u.controls[idStop].hwnd, winRect{r - mw - u.S(8) - bw, top, r - mw - u.S(8), top + bh})
-	u.show(u.controls[idRescan].hwnd, !u.scanning)
-	u.show(u.controls[idStop].hwnd, u.scanning)
-	u.show(u.controls[idMore].hwnd, !u.scanning)
-	tx := m + u.S(170)
-	u.move(u.controls[idTabApp].hwnd, winRect{tx, top, tx + u.S(110) + 1, top + bh})
-	u.move(u.controls[idTabProg].hwnd, winRect{tx + u.S(110), top, tx + u.S(250), top + bh})
-	u.show(u.controls[idTabApp].hwnd, has)
-	u.show(u.controls[idTabProg].hwnd, has)
-	// The summary sits under the top row, then the filters.
-	u.rcStats = winRect{m, u.S(62), u.width - m, u.S(118)}
-	y := u.S(128)
-	x := m
-	for _, it := range []struct {
-		id int
-		w  int32
-	}{{idLeftover, 140}, {idUnsure, 120}, {idEmpty, 110}, {idAll, 140}} {
-		u.move(u.controls[it.id].hwnd, winRect{x, y, x + u.S(it.w) + 1, y + bh})
-		u.show(u.controls[it.id].hwnd, has)
-		x += u.S(it.w)
-	}
-	sw := u.S(220)
-	u.move(u.search, winRect{u.width - m - sw, y + u.S(3), u.width - m, y + bh - u.S(3)})
-	u.show(u.search, has)
-	dw := u.S(250)
-	u.move(u.controls[idDelete].hwnd, winRect{u.width - m - sw - u.S(10) - dw, y, u.width - m - sw - u.S(10), y + bh})
-	u.show(u.controls[idDelete].hwnd, !u.scanning && len(u.checked) > 0)
-	// Details and list
-	detailsH := u.S(212)
-	u.rcDetails = winRect{m, u.height - detailsH - m, u.width - m, u.height - m}
-	u.rcList = winRect{m, y + bh + u.S(10), u.width - m, u.rcDetails.t - u.S(12)}
-	u.move(u.list, u.rcList)
-	u.fitColumns()
-	// Buttons in the details panel
-	f := u.selected()
-	pad := u.S(14)
-	colW := u.S(220)
-	colX := u.rcDetails.r - pad - colW
-	half := (colW - u.S(8)) / 2
-	u.move(u.controls[idOpen].hwnd, winRect{colX, u.rcDetails.t + pad, colX + colW, u.rcDetails.t + pad + bh})
-	by := u.rcDetails.b - pad - bh
-	u.move(u.controls[idRight].hwnd, winRect{colX, by, colX + half + 1, by + bh})
-	u.move(u.controls[idWrong].hwnd, winRect{colX + half, by, colX + 2*half + u.S(8), by + bh})
-	u.move(u.note, winRect{colX, by - u.S(34), colX + colW, by - u.S(6)})
-	ly := u.rcDetails.t + pad + bh + u.S(8)
-	on := f != nil && !u.scanning
-	for _, id := range []int{idRight, idWrong, idOpen} {
-		u.show(u.controls[id].hwnd, on)
-	}
-	// Look it up is for the folders FolderTrace couldn't settle on its own. I use this
-	// is for anything the person knows better about, and for taking that back.
-	lookup := on && (f.Verdict == VerdictUnsure || !f.Identified)
-	useThis := on && f.Verdict != VerdictWindows && (f.Verdict != VerdictInUse || f.UserSaid)
-	switch {
-	case lookup && useThis:
-		u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + half + 1, ly + bh})
-		u.move(u.controls[idUseThis].hwnd, winRect{colX + half + u.S(8), ly, colX + colW, ly + bh})
-	default:
-		u.move(u.controls[idLookup].hwnd, winRect{colX, ly, colX + colW, ly + bh})
-		u.move(u.controls[idUseThis].hwnd, winRect{colX, ly, colX + colW, ly + bh})
-	}
-	u.show(u.controls[idLookup].hwnd, lookup)
-	u.show(u.controls[idUseThis].hwnd, useThis)
-	if f != nil {
-		c := u.controls[idUseThis]
-		if c.on != f.UserSaid {
-			c.on = f.UserSaid
-			_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
-		}
-	}
-	mk, marked := Mark{}, false
-	if f != nil {
-		mk, marked = u.marks[markKey(f)]
-	}
-	u.show(u.note, on && marked && !mk.Right)
-	u.show(u.list, !u.scanning && len(u.view) > 0)
-}
-
-// fitColumns sizes the columns to exactly fill the list, so there's no gap beside the
-// last header. The list's client width already allows for the scrollbar.
-func (u *winUI) fitColumns() {
-	var rc winRect
-	_, _, _ = procGetClientRect.Call(u.list, uintptr(unsafe.Pointer(&rc)))
-	total := rc.w()
-	if total <= 0 {
-		return
-	}
-	pick, status, size, changed := u.S(36), u.S(130), u.S(90), u.S(120)
-	rest := total - pick - status - size - changed
-	owner := rest * 42 / 100
-	widths := []int32{pick, owner, status, size, changed, rest - owner}
-	for i, w := range widths {
-		send(u.list, lvmSetColumnWidth, uintptr(i), uintptr(w))
-	}
 }
 
 // ---- Filtering and sorting ----
@@ -915,7 +828,10 @@ func (u *winUI) redrawList() {
 
 func (u *winUI) rebuildView() {
 	view := FilterFolders(u.all, u.filterVerdict(), u.editText(u.search), u.sortCol, u.sortAsc, u.checked)
-	u.view = view
+	u.view, u.biggest = view, 0
+	for _, f := range view {
+		u.biggest = max(u.biggest, f.Size)
+	}
 	// Clear prior virtual-list selection/focus before changing the item count.
 	clear := lvItem{stateMask: 0x3, state: 0}
 	send(u.list, lvmSetItemState, ^uintptr(0), uintptr(unsafe.Pointer(&clear)))
@@ -956,9 +872,11 @@ func (u *winUI) updateCounts() {
 	u.sum = Summarize(u.all)
 	set := func(id int, label string, n int) {
 		c := u.controls[id]
-		c.text = fmt.Sprintf("%s  %d", label, n)
+		c.text, c.count = label, commas(n)
+		_, _, _ = procSetWindowTextW.Call(c.hwnd, uintptr(unsafe.Pointer(wstr(label+", "+c.count)))) // for screen readers
 		_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
 	}
+	u.tiles, u.hoverTile = mapTiles(u.all), -1
 	set(idLeftover, "Left over", u.sum.Counts[VerdictLeftover])
 	set(idUnsure, "Not sure", u.sum.Counts[VerdictUnsure])
 	set(idEmpty, "Empty", u.sum.Counts[VerdictEmpty])
@@ -974,7 +892,7 @@ func (u *winUI) startScan(forceSearch bool) {
 	u.scanning, u.msg, u.msgErr = true, "", false
 	u.stop = &atomic.Bool{}
 	u.stage = "Checking what's installed on this PC..."
-	u.prog = Progress{}
+	u.prog, u.step = Progress{}, 0
 	u.layout()
 	u.invalidateAll()
 	stop := u.stop
@@ -1001,7 +919,7 @@ func (u *winUI) startScan(forceSearch bool) {
 				})
 			}
 			u.progMu.Lock()
-			u.stage = "Reading AppData folders..."
+			u.stage, u.step = "Reading AppData folders...", 1
 			u.progMu.Unlock()
 			u.postProgress()
 			report := func(p Progress) {
@@ -1013,7 +931,7 @@ func (u *winUI) startScan(forceSearch bool) {
 			result = Scan(appRoots, inv, stop, report, ReadProduct)
 			if !stop.Load() {
 				u.progMu.Lock()
-				u.stage = "Reading Program Files folders..."
+				u.stage, u.step = "Reading Program Files folders...", 2
 				u.prog = Progress{}
 				u.progMu.Unlock()
 				u.postProgress()
@@ -1068,312 +986,6 @@ func (u *winUI) finishScan() {
 	u.rebuildView()
 }
 
-// ---- Painting ----
-
-func (u *winUI) fill(dc uintptr, r winRect, c uint32) {
-	b, _, _ := procCreateSolidBrush.Call(colorRef(c))
-	_, _, _ = procFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), b)
-	_, _, _ = procDeleteObject.Call(b)
-}
-
-func (u *winUI) text(dc uintptr, s string, font uintptr, color uint32, r winRect, flags uintptr) {
-	_, _, _ = procSelectObject.Call(dc, font)
-	_, _, _ = procSetTextColor.Call(dc, colorRef(color))
-	_, _, _ = procSetBkMode.Call(dc, 1)
-	_, _, _ = procDrawTextW.Call(dc, uintptr(unsafe.Pointer(wstr(s))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), flags|dtNoPrefix)
-}
-
-// wrapped draws wrapping text and returns how tall it was.
-func (u *winUI) wrapped(dc uintptr, s string, font uintptr, color uint32, r winRect) int32 {
-	calc := r
-	_, _, _ = procSelectObject.Call(dc, font)
-	_, _, _ = procDrawTextW.Call(dc, uintptr(unsafe.Pointer(wstr(s))), ^uintptr(0), uintptr(unsafe.Pointer(&calc)), dtWordBreak|dtCalcRect|dtNoPrefix)
-	u.text(dc, s, font, color, r, dtWordBreak)
-	return calc.h()
-}
-
-func (u *winUI) invalidateAll() {
-	_, _, _ = procInvalidateRect.Call(u.hwnd, 0, 0)
-}
-
-func (u *winUI) paint() {
-	var ps paintStruct
-	dc, _, _ := procBeginPaint.Call(u.hwnd, uintptr(unsafe.Pointer(&ps)))
-	defer procEndPaint.Call(u.hwnd, uintptr(unsafe.Pointer(&ps)))
-	mem, _, _ := procCreateCompatibleDC.Call(dc)
-	bmp, _, _ := procCreateCompatibleBitmap.Call(dc, uintptr(u.width), uintptr(u.height))
-	old, _, _ := procSelectObject.Call(mem, bmp)
-	u.fill(mem, winRect{0, 0, u.width, u.height}, u.theme.bg)
-	u.paintHeader(mem)
-	u.paintStats(mem)
-	if u.scanning {
-		u.paintScanning(mem)
-	} else if len(u.view) == 0 {
-		u.paintEmptyList(mem)
-	}
-	u.paintDetails(mem)
-	_, _, _ = procBitBlt.Call(dc, 0, 0, uintptr(u.width), uintptr(u.height), mem, 0, 0, 0xCC0020)
-	_, _, _ = procSelectObject.Call(mem, old)
-	_, _, _ = procDeleteObject.Call(bmp)
-	_, _, _ = procDeleteDC.Call(mem)
-}
-
-func (u *winUI) paintHeader(dc uintptr) {
-	t := u.theme
-	m := u.S(20)
-	u.text(dc, "FolderTrace", u.fH2, t.ink, winRect{m, u.S(10), m + u.S(170), u.S(52)}, dtLeft|dtVCenter|dtSingleLine)
-}
-
-func (u *winUI) paintStats(dc uintptr) {
-	t := u.theme
-	r := u.rcStats
-	big, sub := "Scanning...", "Nothing is removed unless you check it and choose Delete checked. Nothing leaves this PC."
-	if !u.scanning {
-		s := u.sum
-		where := "AppData"
-		if u.tab == idTabProg {
-			where = "Program Files"
-		}
-		switch {
-		case len(u.all) == 0:
-			big, sub = "No results", "Choose Scan again to try once more."
-		case s.Counts[VerdictLeftover] == 0:
-			big = "Nothing in " + where + " looks left over"
-			sub = fmt.Sprintf("%s in %d folders checked", FormatSize(s.Size), s.Folders)
-		default:
-			big = fmt.Sprintf("%s in %s looks left over", FormatSize(s.LeftoverSize), where)
-			sub = fmt.Sprintf("%d of %d folders. Read why before removing anything.", s.Counts[VerdictLeftover], s.Folders)
-		}
-		if u.stats.CleanedCount > 0 {
-			noun := "folders"
-			if u.stats.CleanedCount == 1 {
-				noun = "folder"
-			}
-			sub += fmt.Sprintf("   Freed so far: %s (%d %s).", FormatSize(u.stats.CleanedBytes), u.stats.CleanedCount, noun)
-		}
-		if right, total := MarkScore(u.all, u.marks); total > 0 {
-			sub += fmt.Sprintf("   Your check: %d of %d right.", right, total)
-		}
-	}
-	u.text(dc, big, u.fFig, t.ink, winRect{r.l, r.t, r.r, r.t + u.S(32)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-	u.text(dc, sub, u.fSmall, t.muted, winRect{r.l, r.t + u.S(32), r.r, r.b}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-}
-
-func (u *winUI) paintScanning(dc uintptr) {
-	t := u.theme
-	u.progMu.Lock()
-	p, stage := u.prog, u.stage
-	u.progMu.Unlock()
-	r := u.rcList
-	u.fill(dc, r, t.line)
-	u.fill(dc, winRect{r.l + 1, r.t + 1, r.r - 1, r.b - 1}, t.panel)
-	cy := r.t + r.h()/2
-	u.text(dc, stage, u.fBold, t.ink, winRect{r.l, cy - u.S(50), r.r, cy - u.S(22)}, dtCenter|dtVCenter|dtSingleLine)
-	barW := min(u.S(480), r.w()-u.S(40))
-	bar := winRect{r.l + (r.w()-barW)/2, cy - u.S(12), r.l + (r.w()+barW)/2, cy}
-	u.fill(dc, bar, t.track)
-	if p.Total == 0 && p.Current != "" {
-		u.text(dc, p.Current, u.fSmall, t.muted, winRect{r.l + u.S(20), cy + u.S(6), r.r - u.S(20), cy + u.S(28)},
-			dtCenter|dtVCenter|dtSingleLine|dtPathEllipsis)
-	}
-	if p.Total > 0 {
-		done := bar
-		done.r = bar.l + int32(int64(barW)*int64(p.Done)/int64(p.Total))
-		u.fill(dc, done, t.accent)
-		u.text(dc, fmt.Sprintf("%d of %d folders", p.Done, p.Total), u.fSmall, t.muted,
-			winRect{r.l, cy + u.S(6), r.r, cy + u.S(28)}, dtCenter|dtVCenter|dtSingleLine)
-		u.text(dc, p.Current, u.fSmall, t.muted, winRect{r.l + u.S(20), cy + u.S(28), r.r - u.S(20), cy + u.S(50)},
-			dtCenter|dtVCenter|dtSingleLine|dtPathEllipsis)
-	}
-}
-
-func (u *winUI) paintEmptyList(dc uintptr) {
-	t := u.theme
-	r := u.rcList
-	u.fill(dc, r, t.line)
-	u.fill(dc, winRect{r.l + 1, r.t + 1, r.r - 1, r.b - 1}, t.panel)
-	s := "No folders match this filter."
-	if q := strings.TrimSpace(u.editText(u.search)); q != "" {
-		s = "No folders match \"" + q + "\". Press Esc to clear the search."
-	}
-	if len(u.all) == 0 {
-		s = "There are no results yet. Choose Scan again to try once more."
-	}
-	u.text(dc, s, u.fBody, t.muted, r, dtCenter|dtVCenter|dtSingleLine)
-}
-
-func commas(n int) string {
-	s := fmt.Sprint(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
-}
-
-func (u *winUI) verdictColor(v Verdict) uint32 {
-	switch v {
-	case VerdictInUse:
-		return u.theme.up
-	case VerdictLeftover:
-		return u.theme.warn
-	case VerdictUnsure:
-		return u.theme.unk
-	}
-	return u.theme.muted
-}
-
-func (u *winUI) paintDetails(dc uintptr) {
-	t := u.theme
-	r := u.rcDetails
-	u.fill(dc, r, t.line)
-	u.fill(dc, winRect{r.l + 1, r.t + 1, r.r - 1, r.b - 1}, t.panel)
-	pad := u.S(14)
-	colW := u.S(220)
-	in := winRect{r.l + pad, r.t + u.S(10), r.r - pad*2 - colW, r.b - u.S(8)}
-	msgH := int32(0)
-	if u.msg != "" {
-		// One line, or two if it doesn't fit, so a note at the end isn't cut off.
-		msgH = u.S(20)
-		calc := winRect{in.l, 0, in.r, 0}
-		_, _, _ = procSelectObject.Call(dc, u.fSmall)
-		_, _, _ = procDrawTextW.Call(dc, uintptr(unsafe.Pointer(wstr(u.msg))), ^uintptr(0), uintptr(unsafe.Pointer(&calc)), dtWordBreak|dtCalcRect|dtNoPrefix)
-		if calc.h() > u.S(20) {
-			msgH = u.S(36)
-		}
-		col := t.muted
-		if u.msgErr {
-			col = t.down
-		}
-		if msgH == u.S(20) {
-			u.text(dc, u.msg, u.fSmall, col, winRect{in.l, in.b - msgH, in.r, in.b}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
-		} else {
-			u.text(dc, u.msg, u.fSmall, col, winRect{in.l, in.b - msgH, in.r, in.b}, dtLeft|dtWordBreak|dtEditControl|dtEndEllipsis)
-		}
-	}
-	f := u.selected()
-	if f == nil || u.scanning {
-		s := "Select a folder to see who it probably belongs to and why."
-		if u.scanning {
-			s = "You can keep using your PC while this runs. FolderTrace reads names, sizes, dates, what's installed, and small log and settings files, but never browser data or passwords. Nothing leaves this PC."
-		}
-		u.wrapped(dc, s, u.fBody, t.muted, in)
-		return
-	}
-	y := in.t
-	head := f.Owner
-	if f.Guessed {
-		head = f.Owner + " (guessed from the folder's name)"
-	} else if !f.Identified {
-		head = "Unknown owner"
-	}
-	u.text(dc, head, u.fBold, t.ink, winRect{in.l, y, in.r - u.S(260), y + u.S(22)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-	status := fmt.Sprintf("%s · %s confidence", f.Verdict, strings.ToLower(f.Confidence))
-	if f.UserSaid {
-		status = "In use · you said so"
-	}
-	u.text(dc, status, u.fBold, u.verdictColor(f.Verdict), winRect{in.r - u.S(252), y, in.r, y + u.S(22)}, dtRight|dtVCenter|dtSingleLine)
-	y += u.S(22)
-	files := "files"
-	if f.Files == 1 {
-		files = "file"
-	}
-	u.text(dc, fmt.Sprintf("%s in %s %s · %s · %s", FormatSize(f.Size), commas(f.Files), files, f.Contains(), f.Path), u.fSmall, t.muted,
-		winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtPathEllipsis)
-	y += u.S(20)
-	if bd := f.Breakdown(); bd != "" {
-		u.text(dc, "Inside: "+bd, u.fSmall, t.muted, winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		y += u.S(20)
-	} else {
-		y += u.S(4)
-	}
-	bodyBottom := in.b - msgH
-	if y < bodyBottom {
-		y += u.wrapped(dc, f.Why, u.fBody, t.ink, winRect{in.l, y, in.r, bodyBottom}) + u.S(4)
-	}
-	if y < bodyBottom {
-		y += u.wrapped(dc, f.Advice, u.fBold, t.ink, winRect{in.l, y, in.r, bodyBottom}) + u.S(4)
-	}
-	if rel := RelatedText(f, u.now); rel != "" && y+u.S(18) <= bodyBottom {
-		u.text(dc, rel, u.fSmall, t.ink, winRect{in.l, y, in.r, y + u.S(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		y += u.S(20)
-	}
-	colX := r.r - pad - colW
-	mk, marked := u.marks[markKey(f)]
-	if !marked || mk.Right {
-		u.text(dc, "Is this label right?", u.fSmall, t.muted, winRect{colX, r.b - pad - u.S(34) - u.S(22), colX + colW, r.b - pad - u.S(34) - u.S(2)}, dtLeft|dtVCenter|dtSingleLine)
-	}
-}
-
-func (u *winUI) drawButton(di *drawItemStruct) {
-	c := u.byHwnd[di.hwndItem]
-	if c == nil {
-		return
-	}
-	t := u.theme
-	dc := di.hDC
-	r := di.rc
-	pressed := di.itemState&odsSelected != 0
-	focus := di.itemState&odsFocus != 0 && di.itemState&odsNoFocusRect == 0
-	switch c.kind {
-	case kindSeg:
-		bg, ink, font := t.panel, t.ink, u.fBody
-		if c.on {
-			bg, ink, font = t.accent, t.accentInk, u.fBold
-		} else if c.hover {
-			bg = t.track
-		}
-		u.fill(dc, r, t.line)
-		u.fill(dc, winRect{r.l + 1, r.t + 1, r.r - 1, r.b - 1}, bg)
-		u.text(dc, c.text, font, ink, r, dtCenter|dtVCenter|dtSingleLine)
-	case kindPrimary, kindSecondary:
-		bg, ink, edge := t.accent, t.accentInk, t.accent
-		if c.kind == kindSecondary {
-			bg, ink = t.panel, t.accent
-			if c.hover {
-				bg = t.track
-			}
-		}
-		if pressed {
-			bg = t.line
-			if c.kind == kindPrimary {
-				bg, ink = t.ink, t.bg
-			}
-		}
-		u.fill(dc, r, edge)
-		u.fill(dc, winRect{r.l + 1, r.t + 1, r.r - 1, r.b - 1}, bg)
-		u.text(dc, c.text, u.fBold, ink, r, dtCenter|dtVCenter|dtSingleLine)
-	case kindCheck:
-		u.fill(dc, r, t.bg)
-		size := u.S(18)
-		box := winRect{r.l + u.S(2), r.t + (r.h()-size)/2, r.l + u.S(2) + size, r.t + (r.h()-size)/2 + size}
-		edge := t.muted
-		if c.hover {
-			edge = t.ink
-		}
-		inner := t.panel
-		if c.on {
-			edge, inner = t.accent, t.accent
-		}
-		u.fill(dc, box, edge)
-		u.fill(dc, winRect{box.l + 1, box.t + 1, box.r - 1, box.b - 1}, inner)
-		if c.on {
-			u.text(dc, "✓", u.fBold, t.accentInk, box, dtCenter|dtVCenter|dtSingleLine)
-		}
-		tr := r
-		tr.l = box.r + u.S(8)
-		u.text(dc, c.text, u.fBody, t.ink, tr, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-	}
-	if focus {
-		for _, e := range []winRect{{r.l, r.t, r.r, r.t + 2}, {r.l, r.b - 2, r.r, r.b}, {r.l, r.t, r.l + 2, r.b}, {r.r - 2, r.t, r.r, r.b}} {
-			col := t.accent
-			if c.on && c.kind != kindCheck {
-				col = t.accentInk
-			}
-			u.fill(dc, e, col)
-		}
-	}
-}
-
 // ---- Actions ----
 
 func copyUTF16(dst []uint16, s string) {
@@ -1390,6 +1002,7 @@ func copyUTF16(dst []uint16, s string) {
 
 func (u *winUI) setMsg(s string, isErr bool) {
 	u.msg, u.msgErr = s, isErr
+	u.layout() // the message bar may have come or gone
 	_, _, _ = procInvalidateRect.Call(u.hwnd, 0, 0)
 }
 
@@ -1598,8 +1211,10 @@ func (u *winUI) onCommand(id int) {
 	case 2: // Esc
 		_, _, _ = procSetWindowTextW.Call(u.search, uintptr(unsafe.Pointer(wstr(""))))
 	case idAll, idLeftover, idUnsure, idInUse, idWindows, idEmpty:
+		u.msg, u.msgErr = "", false
 		u.setFilter(id)
 	case idTabApp, idTabProg:
+		u.msg, u.msgErr = "", false
 		u.setTab(id)
 	case idMore:
 		u.showMenu()
@@ -1652,6 +1267,11 @@ func (u *winUI) onCommand(id int) {
 		u.setThemeMode("light")
 	case idThemeDark:
 		u.setThemeMode("dark")
+	case idThemeDim:
+		u.settings.Dim = !u.settings.Dim
+		u.setThemeMode(u.settings.Theme)
+	case idSortFolder:
+		u.sortBy(colFolder)
 	case idCopy:
 		if f := u.selected(); f != nil {
 			if u.copyPath(f.Path) {
@@ -1700,6 +1320,17 @@ func (u *winUI) toggleAll() {
 		}
 	}
 	u.afterToggle()
+}
+
+// sortBy sorts the list by one column, or turns it around if it already is.
+func (u *winUI) sortBy(col int) {
+	if u.sortCol == col {
+		u.sortAsc = !u.sortAsc
+	} else {
+		u.sortCol = col
+		u.sortAsc = col == colFolder || col == colOwner || col == colStatus || col == colChanged
+	}
+	u.rebuildView()
 }
 
 func (u *winUI) checkedFolders() []*Folder {
@@ -1867,6 +1498,7 @@ func (u *winUI) showMenu() {
 	}
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idSearchDrives, "Search all drives for programs")
+	addCheck(idSortFolder, "Sort by folder path", u.sortCol == colFolder)
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	mode := u.settings.Theme
 	if mode != "light" && mode != "dark" {
@@ -1875,6 +1507,7 @@ func (u *winUI) showMenu() {
 	addCheck(idThemeAuto, "Theme: Match Windows", mode == "auto")
 	addCheck(idThemeLight, "Theme: Light", mode == "light")
 	addCheck(idThemeDark, "Theme: Dark", mode == "dark")
+	addCheck(idThemeDim, "Dim the color", u.settings.Dim)
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	add(idRate, "Rate && review FolderTrace")
 	add(idFeedback, "Send feedback")
@@ -1931,8 +1564,10 @@ func (u *winUI) onNotify(lParam uintptr) uintptr {
 		if i >= 0 && int(i) < len(u.view) && u.view[i].Rel != u.selPath {
 			u.selPath = u.view[i].Rel
 			u.msg, u.msgErr = "", false // an old message would read as being about this folder
+			u.caseScroll = 0
 			u.syncSelected()
 			u.layout()
+			_, _, _ = procInvalidateRect.Call(u.list, 0, 0) // the outline moves from one row to another
 			_, _, _ = procInvalidateRect.Call(u.hwnd, 0, 0)
 		}
 	case nmClick:
@@ -1952,13 +1587,7 @@ func (u *winUI) onNotify(lParam uintptr) uintptr {
 			u.toggleAll()
 			return 0
 		}
-		if u.sortCol == col {
-			u.sortAsc = !u.sortAsc
-		} else {
-			u.sortCol = col
-			u.sortAsc = col == colFolder || col == colOwner || col == colStatus || col == colChanged
-		}
-		u.rebuildView()
+		u.sortBy(col)
 	case nmDblClk, nmReturn:
 		if f := u.selected(); f != nil {
 			u.openFolder(f)
@@ -1968,26 +1597,8 @@ func (u *winUI) onNotify(lParam uintptr) uintptr {
 		case 1:
 			return 0x20
 		case 0x10001:
-			return 0x20
-		case 0x30001:
-			item := int(*(*uintptr)(ptr(lParam + 56)))
-			sub := *(*int32)(ptr(lParam + 88))
-			color := u.theme.ink
-			if item < len(u.view) {
-				f := u.view[item]
-				switch {
-				case sub == colStatus:
-					color = u.verdictColor(f.Verdict)
-				case sub == colFolder:
-					color = u.theme.muted
-				case sub == colPick && u.checked[f.Path]:
-					color = u.theme.accent
-				case sub == colOwner && !f.Identified:
-					color = u.theme.muted // a guess or unknown, so it doesn't read as a fact
-				}
-			}
-			*(*uint32)(ptr(lParam + 80)) = uint32(colorRef(color))
-			return 0x2
+			u.drawRow(*(*uintptr)(ptr(lParam + 32)), int(*(*uintptr)(ptr(lParam + 56))))
+			return 4 // drawn, so Windows draws nothing more
 		}
 	}
 	return 0
@@ -2022,7 +1633,7 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		code := (wParam >> 16) & 0xFFFF
 		id := int(wParam & 0xFFFF)
 		switch {
-		case code == enChange && id == idSearch && !u.scanning:
+		case code == enChange && id == idSearch && !u.scanning && !u.loadingUI:
 			u.rebuildView()
 		case code == enChange && id == idNote && !u.loadingUI:
 			if f := u.selected(); f != nil {
@@ -2031,15 +1642,40 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 					u.marks[markKey(f)] = m
 				}
 			}
-		case code == enKillFocus && id == idNote:
-			u.saveMarks()
+		case code == enSetFocus || code == enKillFocus:
+			u.invalidateAll() // the outline shows where you're typing
+			if code == enKillFocus && id == idNote {
+				u.saveMarks()
+			}
 		case code == 0:
 			u.onCommand(id)
 		}
 		return 0
+	case wmMouseMove, wmMouseLeave:
+		at := -1
+		if uint32(msg) == wmMouseMove {
+			at = u.tileAt(float64(int16(lParam))/u.c.s, float64(int16(lParam>>16))/u.c.s)
+			tm := trackMouse{dwFlags: tmeLeave, hwnd: hwnd}
+			tm.cbSize = uint32(unsafe.Sizeof(tm))
+			_, _, _ = procTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tm)))
+		}
+		if at != u.hoverTile {
+			u.hoverTile = at
+			u.invalidateField()
+		}
+		return 0
+	case wmLButtonDown:
+		if i := u.tileAt(float64(int16(lParam))/u.c.s, float64(int16(lParam>>16))/u.c.s); i >= 0 {
+			u.pickTile(u.tiles[i])
+		}
+		return 0
+	case wmMouseWheel:
+		if u.scrollCase(lParam, float64(int16(wParam>>16))) {
+			return 0
+		}
 	case wmCtlColorEdit:
 		_, _, _ = procSetTextColor.Call(wParam, colorRef(u.theme.ink))
-		_, _, _ = procSetBkColor.Call(wParam, colorRef(u.theme.panel))
+		_, _, _ = procSetBkColor.Call(wParam, colorRef(u.theme.surface))
 		return u.editBrush
 	case wmDpiChanged:
 		u.dpi = int32(wParam & 0xFFFF)
@@ -2054,8 +1690,15 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			u.applyTheme()
 		}
 	case wmScanProgress:
+		// Progress comes faster than anyone can read, so show it 15 times a second.
+		_, _, _ = procSetTimer.Call(hwnd, 1, 66, 0)
+		return 0
+	case wmTimer:
+		_, _, _ = procKillTimer.Call(hwnd, wParam)
 		u.progPending.Store(false)
-		_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
+		if u.scanning {
+			u.invalidateAll()
+		}
 		return 0
 	case wmScanDone:
 		u.finishScan()
