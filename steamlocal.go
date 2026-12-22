@@ -13,6 +13,7 @@ import (
 
 type steamGame struct {
 	Name  string
+	Type  string // game, demo or application
 	Dir   string
 	Exes  []string
 	Cloud []string // AppData locations from Steam Cloud, like local\factorygame
@@ -153,7 +154,7 @@ func parseSteamAppInfo(d []byte) (games []steamGame) {
 		default:
 			continue
 		}
-		g := steamGame{Name: text(common, "name")}
+		g := steamGame{Name: text(common, "name"), Type: strings.ToLower(text(common, "type"))}
 		if g.Name == "" {
 			continue
 		}
@@ -229,12 +230,29 @@ var exeSuffix = regexp.MustCompile(`(?i)(-win64-shipping|-win64-test|-wingdk-shi
 type SteamIndex struct {
 	byName  map[string]string // from launch programs and install folders. Names shared by several games are removed.
 	byCloud map[string]string // exact AppData locations from Steam Cloud
+	types   map[string]string // game, demo or application, by title
+}
+
+// kindOf is what Steam says a title is: game, demo, application, or "" when it doesn't
+// know the title or has several by that name.
+func (s *SteamIndex) kindOf(title string) string {
+	if s == nil {
+		return ""
+	}
+	return s.types[norm(cleanName(title))]
 }
 
 func buildSteamIndex(games []steamGame) *SteamIndex {
-	idx := &SteamIndex{byName: map[string]string{}, byCloud: map[string]string{}}
+	idx := &SteamIndex{byName: map[string]string{}, byCloud: map[string]string{}, types: map[string]string{}}
 	owners := map[string]map[string]bool{}
 	for _, g := range games {
+		if k := norm(cleanName(g.Name)); g.Type != "" {
+			if old, ok := idx.types[k]; ok && old != g.Type {
+				idx.types[k] = ""
+			} else {
+				idx.types[k] = g.Type
+			}
+		}
 		add := func(s string) {
 			k := norm(s)
 			if len(k) < 3 || steamGenericNames[k] {

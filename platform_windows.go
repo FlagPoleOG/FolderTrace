@@ -1120,6 +1120,9 @@ func ReadProduct(f *Folder) {
 	readSigner(f)
 	for _, path := range f.Exes {
 		product, company, desc := versionStrings(path)
+		if f.About == "" {
+			f.About = strings.TrimSpace(product + " . " + desc + " . " + company)
+		}
 		// Windows' own programs all say "Microsoft Windows Operating System", but the
 		// description says what they are: wsl.exe is Windows Subsystem for Linux.
 		if product == "" || genericProducts[norm(cleanName(product))] {
@@ -1131,6 +1134,33 @@ func ReadProduct(f *Folder) {
 		}
 	}
 }
+
+// installDetails reads what the main program of an install folder says about itself: its
+// name, description and company. The biggest program is nearly always the main one.
+func installDetails(dir string) string {
+	if fi, err := os.Stat(dir); err != nil {
+		return ""
+	} else if !fi.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	_, files := subDirs(dir)
+	best, size := "", int64(0)
+	for _, e := range files {
+		if !strings.EqualFold(filepath.Ext(e.Name()), ".exe") || isHelperExe(e.Name()) {
+			continue
+		}
+		if i, err := e.Info(); err == nil && i.Size() > size {
+			best, size = filepath.Join(dir, e.Name()), i.Size()
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	product, company, desc := versionStrings(best)
+	return product + " . " + desc + " . " + company
+}
+
+func init() { programDetails = installDetails }
 
 // readSigner records the company that signed the programs inside, checking the biggest
 // programs first and then the biggest libraries.

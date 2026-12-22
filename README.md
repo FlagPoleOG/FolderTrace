@@ -24,6 +24,8 @@ FolderTrace looks at what's installed, your game libraries, shortcuts, Windows' 
 - **Empty:** nothing inside, so removing it frees no space and loses nothing. A folder that only holds links to another place shows "Only links" and isn't called empty.
 - **Windows or shared:** Windows folders and caches. These can't be selected for removal.
 
+When it's clear enough, the folder also gets a tag for the kind of app it belongs to, such as Tools (Python) or Web browser. Search finds tags too. A tag is only a description and never changes the label.
+
 Every label says why. Save report puts the full evidence for every folder in a CSV file. FolderTrace also checks Program Files.
 
 ## Safety
@@ -46,6 +48,8 @@ go test ./...
 
 `packaging/build-msix.sh` builds the Microsoft Store package. Build with `-tags demo` to get the demo with sample data.
 
+The list of app names in `winget.dat` is rebuilt with `go run -tags genwinget`. The steps are at the top of `winget_gen.go`.
+
 ## Feedback
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
@@ -65,3 +69,5 @@ FolderTrace is made by one person as [Second Shift Software](https://secondshift
 MIT
 
 The headings use [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License (`fonts/OFL.txt`).
+
+App names and kinds come partly from Microsoft's [winget-pkgs](https://github.com/microsoft/winget-pkgs) list, under the MIT License (`licenses/winget-pkgs.txt`).

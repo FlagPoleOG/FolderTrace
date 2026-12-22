@@ -733,10 +733,20 @@ func (u *winUI) caseText(c *canvas, f *Folder, x, y, w float64) float64 {
 	if !f.Identified && !f.Guessed || head == "" {
 		head = "Unknown owner"
 	}
+	// The kind goes beside a short name, so it takes no room from the advice below.
+	kindW, beside := c.width(f.Kind, semi, 13)+22, false
+	if nw := c.width(head, disp, 30); f.Kind != "" && nw+12+kindW <= w {
+		beside = true
+		u.kindTag(c, f.Kind, x+nw+12, y+43.5, kindW)
+	}
 	y = c.wrap(head, x, y+66, w, disp, 30, 32, t.ink)
 	if f.Guessed {
 		y += 20
 		c.text("Guessed from the folder's name", x, y, body, 13.5, t.muted)
+	}
+	if f.Kind != "" && !beside {
+		u.kindTag(c, f.Kind, x, y+11, kindW)
+		y += 36
 	}
 	files := " files"
 	if f.Files == 1 {
@@ -754,6 +764,16 @@ func (u *winUI) caseText(c *canvas, f *Folder, x, y, w float64) float64 {
 		y = c.wrap(rel, x, y+26, w, body, 13.5, 18, t.muted)
 	}
 	return y
+}
+
+// kindTag draws what kind of app a folder belongs to, such as Tools (Python).
+func (u *winUI) kindTag(c *canvas, kind string, x, y, w float64) {
+	edge := uintptr(0)
+	if u.theme.hc {
+		edge = argb(u.theme.ink, 1) // High Contrast has no shades to tell it apart by
+	}
+	c.box(x, y, w, 24, 12, argb(u.theme.inset, 1), edge, 1)
+	c.text(kind, x+11, y+16.5, semi, 13, u.theme.ink)
 }
 
 // scrollCase scrolls the folder card when the mouse is over it.

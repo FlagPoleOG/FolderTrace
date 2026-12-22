@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 0.4.0 (not released yet)
+
+- **Folders say what kind of app they belong to,** such as Tools (Python), Web browser or Game (Unity). The tag sits beside the name on the folder's card, search finds it, and the CSV report has a Kind column. It comes from what's inside the folder, a trimmed copy of Microsoft's public winget app list that's built in, and what programs say about themselves. Clear contents are enough alone. Anything weaker needs a second clue, and when clues disagree there's no tag.
+- A tag never changes a folder's label or whether it can be removed, and working it out sends nothing off the PC.
+- **"Game saves" only shows up when there are signs of a game.** Python packages come with test files that look like saves, so uv's folder was said to hold some. A plain "save" folder in some other program now says "Saved data". Both still warn you to make a backup first.
+- The line under a folder's name and the "Inside" line now list the same things, and "Inside" counts saves.
+- uv's card says what uv is and gives its own command for clearing space, since uv says never to delete files in its cache by hand.
+
 ## 0.3.2 (not released yet)
 
 - **A small repaint can't spoil the next full one anymore.** When Windows asked for one corner of the window, GDI+ could keep that corner's limits, so later drawing outside it went missing and old shapes stayed on screen. Every drawing now starts from a clean state. New tests copy how GDI+ behaves on a real PC.

@@ -90,7 +90,10 @@ type Folder struct {
 	Unreadable int
 	Links      int
 	Saves      bool
+	SaveFiles  bool // Saves rests on more than a folder being called save
+	SaveBytes  int64
 	SaveHint   string
+	buried     *folderSaves // possible saves inside a cache, which only count for a game
 	Profile    bool
 	CacheBytes int64
 	ProgBytes  int64
@@ -112,6 +115,10 @@ type Folder struct {
 	Program    bool      // a Program Files folder, not an AppData one
 	UserSaid   bool      // In use because the person said so
 	UserLapsed string    // why an "I use this" mark no longer holds, if it doesn't
+	Kind       string    // what sort of app it is, such as Tools (Python), or "" when that isn't clear
+	KindFrom   string    // which clues said so
+	About      string    // what the program inside says it is
+	inside     insides   // what the files inside look like, for Kind
 	before     *label    // the scan's own label, kept while a mark changes it
 }
 
@@ -131,16 +138,20 @@ func (f *Folder) Contains() string {
 		n    int64
 	}
 	parts := []part{{"cache and logs", f.CacheBytes}, {"program files", f.ProgBytes}, {"settings", f.ConfBytes}}
+	saves := f.savesName()
+	if other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes - f.SaveBytes; other > 0 {
+		parts = append(parts, part{"app data", other})
+	}
 	sort.SliceStable(parts, func(i, j int) bool { return parts[i].n > parts[j].n })
 	var out []string
 	if f.Saves {
-		out = append(out, "game saves")
+		out = append(out, saves)
 	}
 	if f.Profile {
 		out = append(out, "profile data")
 	}
 	for _, p := range parts {
-		if p.n > 0 {
+		if p.n > 0 && (f.Size < 10<<10 || p.n >= 1024) { // the same parts Breakdown lists
 			out = append(out, p.name)
 		}
 	}
@@ -172,7 +183,7 @@ func (f *Folder) Breakdown() string {
 		name string
 		n    int64
 	}
-	other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes
+	other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes - f.SaveBytes
 	if other < 0 {
 		other = 0
 	}
@@ -181,21 +192,45 @@ func (f *Folder) Breakdown() string {
 		{"programs", f.ProgBytes},
 		{"settings", f.ConfBytes},
 	}
-	if other > 0 && (f.CacheBytes > 0 || f.ProgBytes > 0 || f.ConfBytes > 0) {
+	if f.Saves {
+		raw = append(raw, part{f.savesName(), f.SaveBytes})
+	}
+	if other > 0 && (f.CacheBytes > 0 || f.ProgBytes > 0 || f.ConfBytes > 0 || f.Saves) {
 		raw = append(raw, part{"other data", other})
 	}
 	sort.SliceStable(raw, func(i, j int) bool { return raw[i].n > raw[j].n })
 	var out []string
+	left := 3
+	if f.Saves {
+		left = 2 // saves always get their place, however small they are
+	}
 	for _, p := range raw {
-		if p.n <= 0 || (f.Size >= 10<<10 && p.n < 1024) {
+		if p.name == f.savesName() {
+			if f.Saves {
+				out = append(out, FormatSize(p.n)+" "+p.name)
+			}
+			continue
+		}
+		if left == 0 || p.n <= 0 || (f.Size >= 10<<10 && p.n < 1024) {
 			continue
 		}
 		out = append(out, FormatSize(p.n)+" "+p.name)
-		if len(out) == 3 {
-			break
-		}
+		left--
 	}
 	return strings.Join(out, " · ")
+}
+
+// savesName is what to call the saves in a folder. A folder called save could be any
+// program's, so it takes a save file or other signs of a game to say game saves.
+func (f *Folder) savesName() string {
+	if f.gameSaves() {
+		return "game saves"
+	}
+	return "saved data"
+}
+
+func (f *Folder) gameSaves() bool {
+	return f.SaveFiles || f.GameShaped || strings.EqualFold(f.Root, "LocalLow") || family(f.Kind) == kindGame
 }
 
 // ---- Finding the folders to report on ----
@@ -365,6 +400,15 @@ func shortHint(rel string) string {
 	return strings.Join(parts, `\`)
 }
 
+// Folders that hold other people's code. Nothing in them is a person's own data.
+var codeDirs = map[string]bool{"site-packages": true, "node_modules": true, "_cacache": true, "dist-packages": true}
+
+// folderSaves remembers possible saves that turned up inside a cache.
+type folderSaves struct {
+	hint string
+	sure bool
+}
+
 type exeFile struct {
 	path string
 	size int64
@@ -390,10 +434,12 @@ func measure(f *Folder, stop *atomic.Bool) {
 		parts := strings.Split(filepath.ToSlash(lower), "/")
 		base := parts[len(parts)-1]
 		ext := filepath.Ext(base)
-		isCache, isSave, isConf := false, false, false
+		f.inside.note(parts, base, ext, size)
+		isCache, isSave, isConf, isCode := false, false, false, false
 		for _, p := range parts[:len(parts)-1] {
 			isCache = isCache || cacheDirs[p]
 			isSave = isSave || saveDirs[p]
+			isCode = isCode || codeDirs[p]
 			isConf = isConf || confDirs[p]
 			if profileNames[p] {
 				f.Profile = true
@@ -407,8 +453,18 @@ func measure(f *Folder, stop *atomic.Bool) {
 			isCache = isCache || storeCacheDirs[parts[0]]
 			storeData = parts[0] == "localstate"
 		}
-		if isSave || saveExts[ext] {
+		// Code packages come with folders and test files that have the same names as
+		// game saves. scipy alone has dozens of .sav files.
+		isSave = (isSave || saveExts[ext]) && !isCode
+		sure := isSave && (saveExts[ext] || strings.Contains(lower, "savegame") || strings.Contains(lower, "savedgame") || strings.Contains(lower, "saved games"))
+		if isSave && isCache {
+			if f.buried == nil {
+				f.buried = &folderSaves{hint: shortHint(rel)}
+			}
+			f.buried.sure = f.buried.sure || sure
+		} else if isSave {
 			f.Saves = true
+			f.SaveFiles = f.SaveFiles || sure
 			if f.SaveHint == "" {
 				f.SaveHint = shortHint(rel)
 			}
@@ -419,6 +475,8 @@ func measure(f *Folder, stop *atomic.Bool) {
 			f.CacheBytes += size
 		case progExts[ext]:
 			f.ProgBytes += size
+		case isSave:
+			f.SaveBytes += size
 		case isConf || confExts[ext]:
 			f.ConfBytes += size
 		}
@@ -485,6 +543,9 @@ func measure(f *Folder, stop *atomic.Bool) {
 	}
 	if f.Newest.IsZero() {
 		f.Newest = dirMod
+	}
+	if f.buried != nil && f.GameShaped && !f.Saves {
+		f.Saves, f.SaveFiles, f.SaveHint = true, f.buried.sure, f.buried.hint
 	}
 	f.RanFrom, f.RanSource = findProgramPath(f, f.clueFiles)
 	f.RanFrom = singleSlashes(f.RanFrom)
@@ -1742,8 +1803,11 @@ func advice(f *Folder) string {
 		}
 		return "Keep this. Removing it could reset " + owner + " or sign you out."
 	case VerdictLeftover:
-		if f.Saves {
+		if f.Saves && f.gameSaves() {
 			return "Don't remove this without a backup. It looks like it holds game saves you can't download again."
+		}
+		if f.Saves {
+			return "Don't remove this without a backup. It has a folder of saved data that you may not be able to get back."
 		}
 		if f.Profile {
 			return "Back this up before removing it. It looks like it holds a profile, with things like logins or history."
@@ -1754,7 +1818,7 @@ func advice(f *Folder) string {
 		return "Worth reviewing. If you don't use " + owner + " anymore, this is a removal candidate. Check it and choose Delete checked to move it to the Recycle Bin."
 	}
 	if f.Saves {
-		return "Leave this for now. It may hold game saves, so back it up before you remove it."
+		return "Leave this for now. It may hold " + f.savesName() + ", so back it up before you remove it."
 	}
 	return "Leave this for now. Open it and see if you recognize anything inside."
 }
@@ -1839,6 +1903,7 @@ func measureAndClassify(f *Folder, classify func(*Folder, *Inventory, time.Time)
 		product(f)
 	}
 	classify(f, inv, now)
+	finishKind(f, inv)
 	return true
 }
 
@@ -1912,7 +1977,7 @@ func RemoveFolders(list []*Folder, gone map[*Folder]bool) []*Folder {
 	return out
 }
 
-// FilterFolders filters all by optional verdict and search query, then sorts by col.
+// FilterFolders filters all by optional verdict and search query (path, owner or kind), then sorts by col.
 func FilterFolders(all []*Folder, verdict *Verdict, query string, sortCol int, sortAsc bool, checked map[string]bool) []*Folder {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var view []*Folder
@@ -1920,7 +1985,8 @@ func FilterFolders(all []*Folder, verdict *Verdict, query string, sortCol int, s
 		if verdict != nil && f.Verdict != *verdict {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(f.Rel), q) && !strings.Contains(strings.ToLower(f.Owner), q) {
+		if q != "" && !strings.Contains(strings.ToLower(f.Rel), q) && !strings.Contains(strings.ToLower(f.Owner), q) &&
+			!strings.Contains(strings.ToLower(f.Kind), q) {
 			continue
 		}
 		view = append(view, f)

@@ -10,6 +10,7 @@ type kbEntry struct {
 	Cache  bool   // everything in it is disposable cache
 	Advice string // replaces the usual advice
 	Group  bool   // a publisher or engine folder that several programs may share
+	Kind   string // the tag for games and download caches, where the name settles it
 }
 
 func group(owner string) kbEntry { return kbEntry{Owner: owner, Group: true} }
@@ -18,12 +19,12 @@ func shared(owner, note string) kbEntry { return kbEntry{Owner: owner, Shared: t
 
 // graphicsCache is a shader cache: big, safe to rebuild, and best cleared by its owner.
 func graphicsCache(owner, note, advice string) kbEntry {
-	return kbEntry{Owner: owner, Shared: true, Note: note, Cache: true, Advice: advice}
+	return kbEntry{Owner: owner, Shared: true, Note: note, Cache: true, Advice: advice, Kind: kindShaders}
 }
 
 // toolCache is a download cache for a developer tool. It's not tied to anything installed.
-func toolCache(owner string) kbEntry {
-	return kbEntry{Owner: owner, Cache: true}
+func toolCache(owner, kind string) kbEntry {
+	return kbEntry{Owner: owner, Cache: true, Kind: kind}
 }
 
 const nvidiaCacheAdvice = "Don't delete this by hand while games are open. To use less space, lower Shader Cache Size in the NVIDIA Control Panel. Games may stutter briefly while it rebuilds."
@@ -141,25 +142,25 @@ var knownFolders = map[string]kbEntry{
 	"gghydralauncherinstaller":           {Owner: "Hydra"},
 	"ascendara":                          {Owner: "Ascendara"},
 	"ascendarabytagoworks":               {Owner: "Ascendara"},
-	"battlefieldgamedatakinreleasewin32": {Owner: "Battlefield 6"},
+	"battlefieldgamedatakinreleasewin32": {Owner: "Battlefield 6", Kind: kindGame},
 	"riotclientux":                       {Owner: "Riot Client"},
 	"owelectron":                         {Owner: "Overwolf"},
 	"steelseriesggclient":                {Owner: "SteelSeries GG"},
 	"ciscosparklauncher":                 {Owner: "Webex"},
 	"ciscospark":                         {Owner: "Webex"},
-	"beamngdrive":                        {Owner: "BeamNG.drive"},
-	"wwz":                                {Owner: "World War Z"},
-	"roadcraftgame":                      {Owner: "RoadCraft"},
-	"hitman3":                            {Owner: "HITMAN World of Assassination"},
-	"pearlabyss/cd":                      {Owner: "Crimson Desert"},
+	"beamngdrive":                        {Owner: "BeamNG.drive", Kind: kindGame},
+	"wwz":                                {Owner: "World War Z", Kind: kindGame},
+	"roadcraftgame":                      {Owner: "RoadCraft", Kind: kindGame},
+	"hitman3":                            {Owner: "HITMAN World of Assassination", Kind: kindGame},
+	"pearlabyss/cd":                      {Owner: "Crimson Desert", Kind: kindGame},
 	"epicgames":                          {Owner: "Epic Games"},
-	"rockstargames/gtav":                 {Owner: "Grand Theft Auto V"},
-	"rockstargames/gtavenhanced":         {Owner: "Grand Theft Auto V"},
+	"rockstargames/gtav":                 {Owner: "Grand Theft Auto V", Kind: kindGame},
+	"rockstargames/gtavenhanced":         {Owner: "Grand Theft Auto V", Kind: kindGame},
 	"kryptex":                            {Owner: "Kryptex"},
 	"epiconlineservicesuihelper":         {Owner: "Epic Online Services"},
 	"link2ea":                            {Owner: "EA app"},
-	"robloxplayer":                       {Owner: "Roblox"},
-	"roblox":                             {Owner: "Roblox"},
+	"robloxplayer":                       {Owner: "Roblox", Kind: kindGame},
+	"roblox":                             {Owner: "Roblox", Kind: kindGame},
 	"rockstargameslauncher":              {Owner: "Rockstar Games Launcher"},
 	"lutris":                             {Owner: "Lutris"},
 	"playnite":                           {Owner: "Playnite"},
@@ -258,19 +259,19 @@ var knownFolders = map[string]kbEntry{
 	"jxbrowserx64":                       {Owner: "JxBrowser (a browser component used by other apps)"},
 	"onvue":                              {Owner: "Pearson OnVUE (online exams)"},
 	// Well-known game codenames that don't look like the game's title.
-	"tslgame":        {Owner: "PUBG: Battlegrounds"},
-	"factorygame":    {Owner: "Satisfactory"},
-	"fortnitegame":   {Owner: "Fortnite"},
-	"pal":            {Owner: "Palworld"},
-	"discovery":      {Owner: "The Finals"},
-	"pioneergame":    {Owner: "ARC Raiders"},
-	"athena":         {Owner: "Sea of Thieves"},
-	"dungeoncrawler": {Owner: "Dark and Darker"},
-	"oakgame":        {Owner: "Borderlands 3"},
-	"squadgame":      {Owner: "Squad"},
-	"hll":            {Owner: "Hell Let Loose"},
-	"marvel":         {Owner: "Marvel Rivals"},
-	"gzw":            {Owner: "Gray Zone Warfare"},
+	"tslgame":        {Owner: "PUBG: Battlegrounds", Kind: kindGame},
+	"factorygame":    {Owner: "Satisfactory", Kind: kindGame},
+	"fortnitegame":   {Owner: "Fortnite", Kind: kindGame},
+	"pal":            {Owner: "Palworld", Kind: kindGame},
+	"discovery":      {Owner: "The Finals", Kind: kindGame},
+	"pioneergame":    {Owner: "ARC Raiders", Kind: kindGame},
+	"athena":         {Owner: "Sea of Thieves", Kind: kindGame},
+	"dungeoncrawler": {Owner: "Dark and Darker", Kind: kindGame},
+	"oakgame":        {Owner: "Borderlands 3", Kind: kindGame},
+	"squadgame":      {Owner: "Squad", Kind: kindGame},
+	"hll":            {Owner: "Hell Let Loose", Kind: kindGame},
+	"marvel":         {Owner: "Marvel Rivals", Kind: kindGame},
+	"gzw":            {Owner: "Gray Zone Warfare", Kind: kindGame},
 	"olk":            {Owner: "Microsoft Outlook"},
 	// Apps and tools. Being on this list only names the owner.
 	"steam":                 {Owner: "Steam"},
@@ -286,7 +287,7 @@ var knownFolders = map[string]kbEntry{
 	"overwolf":              {Owner: "Overwolf"},
 	"medal":                 {Owner: "Medal.tv"},
 	"curseforge":            {Owner: "CurseForge"},
-	"minecraft":             {Owner: "Minecraft"},
+	"minecraft":             {Owner: "Minecraft", Kind: kindGame},
 	"prismlauncher":         {Owner: "Prism Launcher"},
 	"atlauncher":            {Owner: "ATLauncher"},
 	"discord":               {Owner: "Discord"},
@@ -322,15 +323,15 @@ var knownFolders = map[string]kbEntry{
 	"notepad":               {Owner: "Notepad++"},
 	"7zip":                  {Owner: "7-Zip"},
 	"winrar":                {Owner: "WinRAR"},
-	"npm":                   toolCache("npm (Node.js)"),
-	"npmcache":              toolCache("npm (Node.js)"),
-	"nodegyp":               {Owner: "Node.js build tools"},
-	"yarn":                  toolCache("Yarn"),
-	"pnpm":                  toolCache("pnpm"),
-	"pip":                   toolCache("pip (Python)"),
+	"npm":                   toolCache("npm (Node.js)", kindNode),
+	"npmcache":              toolCache("npm (Node.js)", kindNode),
+	"nodegyp":               {Owner: "Node.js build tools", Kind: kindNode},
+	"yarn":                  toolCache("Yarn", kindNode),
+	"pnpm":                  toolCache("pnpm", kindNode),
+	"pip":                   toolCache("pip (Python)", kindPython),
 	"python":                {Owner: "Python"},
-	"nuget":                 toolCache("NuGet (.NET)"),
-	"gobuild":               toolCache("Go build cache"),
+	"nuget":                 toolCache("NuGet (.NET)", kindDotNet),
+	"gobuild":               toolCache("Go build cache", kindGo),
 	"ollama":                {Owner: "Ollama"},
 	"lmstudio":              {Owner: "LM Studio"},
 	"android":               {Owner: "Android tools"},

@@ -1,6 +1,6 @@
 # FolderTrace Store listing
 
-A draft to paste into Partner Center. The Store version may differ until it's submitted. Checked against version 0.3.1 on Dec 22, 2026.
+A draft to paste into Partner Center. The Store version may differ until it's submitted. Checked against version 0.4.0 on Dec 22, 2026.
 
 ## Product name
 
@@ -26,7 +26,7 @@ Not sure: FolderTrace can't tell, so it says so instead of guessing, and Look it
 Empty: nothing inside, so removing it frees no space and loses nothing.
 Windows or shared: Windows folders and caches that you shouldn't touch. These can't be selected for removal.
 
-Every label comes with the reason behind it, so you can decide for yourself. FolderTrace warns you when a folder may hold game saves or sign-ins, and checks Program Files too.
+Every label comes with the reason behind it, so you can decide for yourself. Many folders also get a tag for the kind of app, such as Tools (Python) or Web browser. FolderTrace warns you when a folder may hold game saves or sign-ins, and checks Program Files too.
 
 When you're ready, check the leftovers and choose Delete checked. Folders go to the Recycle Bin, so you can put them back. Scanning never changes anything.
 
@@ -39,6 +39,7 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 - Shows which program each AppData and Program Files folder belongs to
 - Labels folders In use, Likely leftover, Not sure, Empty, or Windows or shared
 - Says why each folder got its label
+- Tags folders by kind of app, such as Web browser or Game, when it's clear
 - Warns about folders that may hold game saves or sign-ins
 - Reads Steam, Epic, GOG, Ubisoft Connect, EA app, Riot, Battle.net and Xbox app libraries, and knows games by their code names
 - Look it up searches the web for folders it isn't sure about
@@ -49,6 +50,7 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 ## What's new in this version
 
 A new look, with a map of what's using the space. Every folder is a block as big as the room it takes, and leftovers stand out.
+New tags say what kind of app a folder belongs to, such as Tools (Python), Web browser or Game.
 Safer labels: folders that only hold links, folders FolderTrace isn't allowed to read, and installs written with paths like %ProgramFiles% are no longer mistaken for leftovers.
 Better detection of scheduled tasks, Steam games named in logs, and program paths in settings files.
 FolderTrace now checks the Recycle Bin after each removal, and tells you if Windows deleted a folder for good instead.

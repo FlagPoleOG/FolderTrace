@@ -96,7 +96,7 @@ func ReportCSV(all []*Folder, m Marks, now time.Time) []byte {
 	var b bytes.Buffer
 	b.WriteString("\xEF\xBB\xBF")
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"Folder", "Location", "Belongs to", "Named from evidence", "Status", "Confidence", "Size (bytes)", "Size", "Files",
+	_ = w.Write([]string{"Folder", "Location", "Belongs to", "Kind", "Named from evidence", "Status", "Confidence", "Size (bytes)", "Size", "Files",
 		"Last changed", "Last changed date", "Contains", "May hold saves", "Why", "Advice", "Evidence", "Related folders", "Your check", "What it really is"})
 	for _, f := range all {
 		check, actual := "", ""
@@ -117,7 +117,7 @@ func ReportCSV(all []*Folder, m Marks, now time.Time) []byte {
 			}
 			return "No"
 		}
-		_ = w.Write([]string{csvSafe(f.Name), csvSafe(f.Rel), csvSafe(f.Owner), yes(f.Identified), f.Verdict.String(), f.Confidence,
+		_ = w.Write([]string{csvSafe(f.Name), csvSafe(f.Rel), csvSafe(f.Owner), f.Kind, yes(f.Identified), f.Verdict.String(), f.Confidence,
 			fmt.Sprint(f.Size), FormatSize(f.Size), fmt.Sprint(f.Files), FormatAge(f.Newest, now), date, f.Contains(), yes(f.Saves),
 			csvSafe(f.Why), csvSafe(f.Advice), csvSafe(strings.Join(f.Evidence, "; ")), csvSafe(RelatedText(f, now)), check, csvSafe(actual)})
 	}
