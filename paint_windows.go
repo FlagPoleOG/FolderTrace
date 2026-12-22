@@ -45,19 +45,13 @@ func (u *winUI) measuring() *canvas {
 // buffered draws into memory first, then copies the part that needs it, so nothing
 // flickers.
 func (u *winUI) buffered(dc uintptr, w, h int32, part winRect, draw func(c *canvas)) {
-	mem, _, _ := procCreateCompatibleDC.Call(dc)
 	bmp, _, _ := procCreateCompatibleBitmap.Call(dc, uintptr(w), uintptr(h))
-	old, _, _ := procSelectObject.Call(mem, bmp)
-	c := &u.c
-	c.begin(mem, float64(u.dpi)/96, float64(h))
-	x, y := float64(part.l)/c.s, float64(part.t)/c.s
-	c.clip(x, y, float64(part.w())/c.s, float64(part.h())/c.s, func() { draw(c) })
-	c.end()
-	_, _, _ = procBitBlt.Call(dc, uintptr(part.l), uintptr(part.t), uintptr(part.w()), uintptr(part.h()), mem, uintptr(part.l), uintptr(part.t), 0xCC0020)
-	_, _, _ = procSelectObject.Call(mem, old)
+	c, scale := &u.c, float64(u.dpi)/96
+	c.on(bmp, scale, float64(h)/scale, func() {
+		c.clip(float64(part.l)/scale, float64(part.t)/scale, float64(part.w())/scale, float64(part.h())/scale, func() { draw(c) })
+	})
+	copyFrom(bmp, dc, part.l, part.t, part.w(), part.h(), 0, 0)
 	_, _, _ = procDeleteObject.Call(bmp)
-	gd("SelectObject", mem, gd("GetStockObject", 13)) // let go of our font
-	_, _, _ = procDeleteDC.Call(mem)
 }
 
 func (u *winUI) paint() {
@@ -134,6 +128,7 @@ func (c *canvas) folder(x, y, w, h, tabW, tabH, r float64, fill, edgeK uintptr, 
 	}
 	r = min(r, w/2, (h-tabH)/2)
 	s := c.s
+	c.shape()
 	var p uintptr
 	gp("CreatePath", 0, uintptr(unsafe.Pointer(&p)))
 	arc := func(cx, cy, from float64) {

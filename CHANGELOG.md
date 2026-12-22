@@ -2,7 +2,11 @@
 
 Newest first.
 
-## 0.3.1 (not released yet)
+## 0.3.2 (not released yet)
+
+- **A small repaint can't spoil the next full one anymore.** When Windows asked for one corner of the window, GDI+ could keep that corner's limits, so later drawing outside it went missing and old shapes stayed on screen. Every drawing now starts from a clean state. New tests copy how GDI+ behaves on a real PC.
+
+## 0.3.1 (not released)
 
 - **The words in the folder list are where they belong.** On a real PC they were drawn too low, and sometimes to the side, so rows covered each other. The list paints through a buffer that starts under its headings, and GDI+ sets that starting point back while it draws. Rows are now drawn on their own and copied into the list.
 - The label over the map isn't cut short anymore, and it stays off the line above the map.

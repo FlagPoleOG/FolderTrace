@@ -73,23 +73,29 @@ type pt struct{ x, y float64 }
 
 type canvas struct {
 	dc, g    uintptr
-	s        float64 // scale: 1 at 100%, 2 at 200%
-	dry      bool    // measuring only: work out sizes without drawing
-	top, bot float64 // what's visible, so rows scrolled out of sight cost nothing
+	s        float64  // scale: 1 at 100%, 2 at 200%
+	dry      bool     // measuring only: work out sizes without drawing
+	top, bot float64  // what's visible, so rows scrolled out of sight cost nothing
+	shapes   bool     // GDI+ drew last, so the context is the way it left it
+	clipped  bool     // drawing is limited to box4
+	box4     [4]int32 // in screen pixels: left, top, right, bottom
 	fonts    map[string]uintptr
 	brushes  map[uint32]uintptr
 }
 
-// begin points the canvas at a device context for one repaint. It has to be one of our
-// own in memory: see onto for the rest.
+// begin points the canvas at a device context for one drawing. The context has to be a
+// new one of our own in memory, so nothing an earlier drawing did to it is left: on, onto
+// and copyFrom see to that.
 func (c *canvas) begin(dc uintptr, scale, height float64) {
 	if scale != c.s {
 		c.dropFonts()
 	}
 	c.dc, c.s, c.top, c.bot = dc, scale, 0, height
+	c.shapes, c.clipped = false, false
 	gd("SetBkMode", dc, 1)
 	gd("SetTextAlign", dc, 24) // baseline
 	gp("CreateFromHDC", dc, uintptr(unsafe.Pointer(&c.g)))
+	simBegin(c)
 	gp("SetSmoothingMode", c.g, 4)
 	gp("SetPixelOffsetMode", c.g, 4)
 }
@@ -97,30 +103,48 @@ func (c *canvas) begin(dc uintptr, scale, height float64) {
 func (c *canvas) end() {
 	gp("Flush", c.g, 1)
 	gp("DeleteGraphics", c.g)
+	simEnd(c)
 	c.g = 0
 }
 
-// onto draws a picture of its own and copies it to r on someone else's device context,
-// such as a list's. Its places start at r's top left corner. A list on Windows paints
-// through a buffer whose origin isn't the corner, and GDI+ sets that origin back to the
-// corner while it draws, so words drawn straight onto the list's context land too low.
+// on draws on a bitmap. The bitmap can be kept, but its device context never is.
+func (c *canvas) on(bmp uintptr, scale, height float64, draw func()) {
+	was := *c
+	mem := gd("CreateCompatibleDC", 0)
+	old := gd("SelectObject", mem, bmp)
+	c.begin(mem, scale, height)
+	draw()
+	c.end()
+	gd("SelectObject", mem, gd("GetStockObject", 13)) // let go of our font
+	gd("SelectObject", mem, old)
+	gd("DeleteDC", mem)
+	c.dc, c.g, c.top, c.bot = was.dc, was.g, was.top, was.bot
+	c.shapes, c.clipped, c.box4 = was.shapes, was.clipped, was.box4
+}
+
+// copyFrom copies w by h pixels at x, y of a bitmap to the same place on dc, or to dx, dy
+// further along.
+func copyFrom(bmp, dc uintptr, x, y, w, h, dx, dy int32) {
+	mem := gd("CreateCompatibleDC", 0)
+	old := gd("SelectObject", mem, bmp)
+	gd("BitBlt", dc, uintptr(x+dx), uintptr(y+dy), uintptr(w), uintptr(h), mem, uintptr(x), uintptr(y), 0xCC0020)
+	gd("SelectObject", mem, old)
+	gd("DeleteDC", mem)
+}
+
+// onto draws a picture of its own and copies it to a place on someone else's device
+// context, such as a list's or a button's. Its places start at that place's top left
+// corner. A list on Windows paints through a buffer whose origin isn't the corner, and
+// GDI+ loses that origin, so nothing is ever drawn straight onto such a context.
 func (c *canvas) onto(dc uintptr, r winRect, scale float64, draw func(w, h float64)) {
-	if r.w() <= 0 || r.h() <= 0 {
+	w, h := r.r-r.l, r.b-r.t
+	if w <= 0 || h <= 0 {
 		return
 	}
-	was := c.dc
-	mem := gd("CreateCompatibleDC", dc)
-	bmp := gd("CreateCompatibleBitmap", dc, uintptr(r.w()), uintptr(r.h()))
-	old := gd("SelectObject", mem, bmp)
-	c.begin(mem, scale, float64(r.h())/scale)
-	draw(float64(r.w())/scale, float64(r.h())/scale)
-	c.end()
-	gd("BitBlt", dc, uintptr(r.l), uintptr(r.t), uintptr(r.w()), uintptr(r.h()), mem, 0, 0, 0xCC0020)
-	gd("SelectObject", mem, old)
+	bmp := gd("CreateCompatibleBitmap", dc, uintptr(w), uintptr(h))
+	c.on(bmp, scale, float64(h)/scale, func() { draw(float64(w)/scale, float64(h)/scale) })
+	copyFrom(bmp, dc, 0, 0, w, h, r.l, r.t)
 	gd("DeleteObject", bmp)
-	gd("SelectObject", mem, gd("GetStockObject", 13)) // let go of our font
-	gd("DeleteDC", mem)
-	c.dc = was
 }
 
 func (c *canvas) dropFonts() {
@@ -154,7 +178,7 @@ func (c *canvas) rect(x, y, w, h float64, k uint32) {
 		b = gd("CreateSolidBrush", colorRef(k))
 		c.brushes[k] = b
 	}
-	gp("Flush", c.g, 1)
+	c.gdi()
 	r := winRect{c.px(x), c.px(y), c.px(x + w), c.px(y + h)}
 	r.r, r.b = max(r.r, r.l+1), max(r.b, r.t+1)
 	procFillRect.Call(c.dc, uintptr(unsafe.Pointer(&r)), b)
@@ -187,6 +211,7 @@ func (c *canvas) box(x, y, w, h, r float64, fill, edge uintptr, edgeW float64) {
 		x, y, w, h = x+edgeW/2, y+edgeW/2, w-edgeW, h-edgeW
 	}
 	r = min(r, w/2, h/2)
+	c.shape()
 	var p uintptr
 	gp("CreatePath", 0, uintptr(unsafe.Pointer(&p)))
 	d := 2 * r * c.s
@@ -217,6 +242,7 @@ func (c *canvas) circle(x, y, r float64, k uintptr) {
 	if c.hidden(y-r, y+r) {
 		return
 	}
+	c.shape()
 	b := solid(k)
 	gp("FillEllipse", c.g, b, f32((x-r)*c.s), f32((y-r)*c.s), f32(2*r*c.s), f32(2*r*c.s))
 	gp("DeleteBrush", b)
@@ -226,6 +252,7 @@ func (c *canvas) ring(x, y, r, w float64, k uintptr) {
 	if c.hidden(y-r, y+r) {
 		return
 	}
+	c.shape()
 	p := c.pen(k, w)
 	gp("DrawEllipse", c.g, p, f32((x-r)*c.s), f32((y-r)*c.s), f32(2*r*c.s), f32(2*r*c.s))
 	gp("DeletePen", p)
@@ -243,6 +270,7 @@ func (c *canvas) line(k uintptr, w float64, pp []pt, dash ...float32) {
 	if c.dry || len(pp) < 2 {
 		return
 	}
+	c.shape()
 	p, a := c.pen(k, w, dash...), c.scaled(pp)
 	gp("DrawLines", c.g, p, uintptr(unsafe.Pointer(&a[0])), uintptr(len(pp)))
 	gp("DeletePen", p)
@@ -252,6 +280,7 @@ func (c *canvas) poly(k uintptr, pp []pt) {
 	if c.dry || len(pp) < 3 {
 		return
 	}
+	c.shape()
 	b, a := solid(k), c.scaled(pp)
 	gp("FillPolygon", c.g, b, uintptr(unsafe.Pointer(&a[0])), uintptr(len(pp)), 0)
 	gp("DeleteBrush", b)
@@ -262,6 +291,7 @@ func (c *canvas) polyFade(pp []pt, top, bot float64, a, b uintptr) {
 	if c.dry || len(pp) < 3 {
 		return
 	}
+	c.shape()
 	r := [4]float32{0, float32(top*c.s) - 1, 100, float32((bot-top)*c.s) + 2}
 	var br uintptr
 	gp("CreateLineBrushFromRect", uintptr(unsafe.Pointer(&r)), a, b, 1, 0, uintptr(unsafe.Pointer(&br)))
@@ -270,19 +300,67 @@ func (c *canvas) polyFade(pp []pt, top, bot float64, a, b uintptr) {
 	gp("DeleteBrush", br)
 }
 
+// crossed is where two boxes (left, top, right, bottom) overlap.
+func crossed(a, b [4]int32) [4]int32 {
+	o := [4]int32{max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])}
+	if o[2] <= o[0] || o[3] <= o[1] {
+		return [4]int32{}
+	}
+	return o
+}
+
 // clip limits everything f draws to one box.
 func (c *canvas) clip(x, y, w, h float64, f func()) {
-	gp("Flush", c.g, 1)
-	gp("SetClipRect", c.g, f32(x*c.s), f32(y*c.s), f32(w*c.s), f32(h*c.s), 0)
-	gd("SaveDC", c.dc)
-	gd("IntersectClipRect", c.dc, uintptr(c.px(x)), uintptr(c.px(y)), uintptr(c.px(x+w)), uintptr(c.px(y+h)))
-	top, bot := c.top, c.bot
+	was, on, top, bot := c.box4, c.clipped, c.top, c.bot
+	b := [4]int32{c.px(x), c.px(y), c.px(x + w), c.px(y + h)}
+	if on {
+		b = crossed(b, was)
+	}
 	c.top, c.bot = max(top, y), min(bot, y+h)
+	c.setClip(b, true)
 	f()
+	c.setClip(was, on)
 	c.top, c.bot = top, bot
-	gp("Flush", c.g, 1)
-	gd("RestoreDC", c.dc, ^uintptr(0))
-	gp("ResetClip", c.g)
+}
+
+func (c *canvas) setClip(b [4]int32, on bool) {
+	c.gdi()
+	c.box4, c.clipped = b, on
+	if !on {
+		b = [4]int32{-30000, -30000, 30000, 30000}
+	}
+	b = simClip(c, b)
+	gp("SetClipRect", c.g, f32(float64(b[0])), f32(float64(b[1])), f32(float64(b[2]-b[0])), f32(float64(b[3]-b[1])), 0)
+	c.clipDC()
+}
+
+func (c *canvas) clipDC() {
+	if !c.clipped {
+		gd("SelectClipRgn", c.dc, 0)
+		return
+	}
+	b := c.box4
+	r := gd("CreateRectRgn", uintptr(b[0]), uintptr(b[1]), uintptr(b[2]), uintptr(b[3]))
+	gd("SelectClipRgn", c.dc, r)
+	gd("DeleteObject", r)
+}
+
+// shape goes before anything GDI+ draws, and gdi before anything GDI draws. On Windows,
+// GDI+ takes over the context it draws on: it changes the origin and the clip, and only
+// puts them back when it's deleted. So nothing here saves and restores the context
+// itself, and GDI gets its own settings again after every run of shapes.
+func (c *canvas) shape() {
+	c.shapes = true
+	simShape(c)
+}
+
+func (c *canvas) gdi() {
+	if c.shapes {
+		c.shapes = false
+		gp("Flush", c.g, 1)
+		gd("SetViewportOrgEx", c.dc, 0, 0, 0)
+		c.clipDC()
+	}
 }
 
 // measured runs draw without drawing anything and returns how tall it was.
@@ -350,7 +428,7 @@ func (c *canvas) text(s string, x, y float64, name string, size float64, k uint3
 	if len(align) > 0 {
 		x -= w * float64(align[0]) / 2
 	}
-	gp("Flush", c.g, 1)
+	c.gdi()
 	gd("SetTextColor", c.dc, colorRef(k))
 	u, _ := syscall.UTF16FromString(s)
 	gd("ExtTextOutW", c.dc, uintptr(c.px(x)), uintptr(c.px(y)), 0, 0, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), 0)
