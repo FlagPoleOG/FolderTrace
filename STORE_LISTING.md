@@ -1,6 +1,6 @@
 # FolderTrace Store listing
 
-Paste each section into the matching field in Partner Center.
+A draft to paste into Partner Center. The Store version may differ until it's submitted. Written for 0.2.6, so check it against the app again when 0.3.0 ships.
 
 ## Product name
 
@@ -26,7 +26,7 @@ Not sure: FolderTrace can't tell, so it says so instead of guessing, and Look it
 Empty: nothing inside, so removing it frees no space and loses nothing.
 Windows or shared: Windows folders and caches that you shouldn't touch. These can't be selected for removal.
 
-Every label comes with the evidence behind it, so you can decide for yourself. FolderTrace warns you when a folder may hold game saves or sign-ins, and checks Program Files too.
+Every label comes with the reason behind it, so you can decide for yourself. FolderTrace warns you when a folder may hold game saves or sign-ins, and checks Program Files too.
 
 When you're ready, check the leftovers and choose Delete checked. Folders go to the Recycle Bin, so you can put them back. Scanning never changes anything.
 
@@ -38,7 +38,7 @@ More from Second Shift Software: DropTrace (free internet outage logger) and Dro
 
 - Shows which program each AppData and Program Files folder belongs to
 - Labels folders In use, Likely leftover, Not sure, Empty, or Windows or shared
-- Explains the evidence behind every label
+- Says why each folder got its label
 - Warns about folders that may hold game saves or sign-ins
 - Reads Steam, Epic, GOG, Ubisoft Connect, EA app, Riot, Battle.net and Xbox app libraries, and knows games by their code names
 - Look it up searches the web for folders it isn't sure about
@@ -61,6 +61,24 @@ uninstall leftovers
 folder size
 free up space
 storage cleaner
+
+The Store takes 7 terms, 30 characters each.
+
+## Other wording to choose from (drafted Dec 17, 2026)
+
+The live page showed no short description, search terms or feature list on Dec 17, so these fields are worth filling in either way. "No account, no ads" was checked against the app on Dec 22.
+
+**Short description:** Find out which program every AppData folder belongs to. FolderTrace labels each one In use, Likely leftover or Not sure, shows the reason behind the label, and moves the leftovers you pick to the Recycle Bin. Free, no account, no ads.
+
+**Search terms:** AppData cleaner, leftover files, uninstall leftovers, free up disk space, AppData folder, clean AppData, what is this folder
+
+**Features not in the list above:**
+
+- Checks installed programs, game libraries, shortcuts and publisher signatures
+- Windows and shared folders can't be selected for removal
+- Also checks Program Files for leftovers
+
+**What's new, short:** Safer labels: FolderTrace is more careful before calling a folder a leftover, and folders that are only links now show as Only links.
 
 ## Screenshot captions
 
