@@ -1,6 +1,6 @@
 # FolderTrace Store listing
 
-A draft to paste into Partner Center. The Store version may differ until it's submitted. Written for 0.2.6, so check it against the app again when 0.3.0 ships.
+A draft to paste into Partner Center. The Store version may differ until it's submitted. Written for 0.2.6, so check it against the app again when 0.3.1 ships.
 
 ## Product name
 

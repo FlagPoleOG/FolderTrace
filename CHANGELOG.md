@@ -2,7 +2,12 @@
 
 Newest first.
 
-## 0.3.0 (not released yet)
+## 0.3.1 (not released yet)
+
+- **The words in the folder list are where they belong.** On a real PC they were drawn too low, and sometimes to the side, so rows covered each other. The list paints through a buffer that starts under its headings, and GDI+ sets that starting point back while it draws. Rows are now drawn on their own and copied into the list.
+- The label over the map isn't cut short anymore, and it stays off the line above the map.
+
+## 0.3.0 (test copy only, not released)
 
 - **A new look, with a map of what's using the space.** Every folder is a block as big as the room it takes, and leftovers stand out as white folders.
 - The list shows each folder's path and a size bar, and the picked folder gets its own card with why and what to do.

@@ -80,7 +80,8 @@ type canvas struct {
 	brushes  map[uint32]uintptr
 }
 
-// begin points the canvas at a device context for one repaint.
+// begin points the canvas at a device context for one repaint. It has to be one of our
+// own in memory: see onto for the rest.
 func (c *canvas) begin(dc uintptr, scale, height float64) {
 	if scale != c.s {
 		c.dropFonts()
@@ -97,6 +98,29 @@ func (c *canvas) end() {
 	gp("Flush", c.g, 1)
 	gp("DeleteGraphics", c.g)
 	c.g = 0
+}
+
+// onto draws a picture of its own and copies it to r on someone else's device context,
+// such as a list's. Its places start at r's top left corner. A list on Windows paints
+// through a buffer whose origin isn't the corner, and GDI+ sets that origin back to the
+// corner while it draws, so words drawn straight onto the list's context land too low.
+func (c *canvas) onto(dc uintptr, r winRect, scale float64, draw func(w, h float64)) {
+	if r.w() <= 0 || r.h() <= 0 {
+		return
+	}
+	was := c.dc
+	mem := gd("CreateCompatibleDC", dc)
+	bmp := gd("CreateCompatibleBitmap", dc, uintptr(r.w()), uintptr(r.h()))
+	old := gd("SelectObject", mem, bmp)
+	c.begin(mem, scale, float64(r.h())/scale)
+	draw(float64(r.w())/scale, float64(r.h())/scale)
+	c.end()
+	gd("BitBlt", dc, uintptr(r.l), uintptr(r.t), uintptr(r.w()), uintptr(r.h()), mem, 0, 0, 0xCC0020)
+	gd("SelectObject", mem, old)
+	gd("DeleteObject", bmp)
+	gd("SelectObject", mem, gd("GetStockObject", 13)) // let go of our font
+	gd("DeleteDC", mem)
+	c.dc = was
 }
 
 func (c *canvas) dropFonts() {
@@ -335,7 +359,7 @@ func (c *canvas) text(s string, x, y float64, name string, size float64, k uint3
 
 // cut shortens s with an ellipsis until it fits in w.
 func (c *canvas) cut(s string, w float64, name string, size float64) string {
-	if c.width(s, name, size) <= w {
+	if c.width(s, name, size) <= w+.01 { // room for rounding, when w is the text's own width
 		return s
 	}
 	r := []rune(s)

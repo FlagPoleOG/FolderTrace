@@ -178,6 +178,12 @@ func (u *winUI) drawMap(c *canvas) {
 	tw := min(c.width(s, semi, 13.5)+24, u.w-2*edge)
 	x := max(edge, min(u.w-edge-tw, h.x+(h.w-tileGap-tw)/2))
 	y := h.y - 36
+	if y < mapY { // keep off the lines above the map
+		y = h.y + h.h - tileGap - 38
+		if h.h < 110 { // no room under the folder's own words
+			y = h.y + h.h + 2
+		}
+	}
 	c.box(x, y, tw, 30, 7, argb(t.surface, 1), argb(t.muted, 1), 1)
 	c.fit(s, x+12, y+20, tw-24, semi, 13.5, t.ink)
 }
@@ -604,15 +610,13 @@ func (u *winUI) drawRow(dc uintptr, i int) {
 	if send(u.list, 0x100E, uintptr(i), uintptr(unsafe.Pointer(&r))) == 0 {
 		return
 	}
-	f, t, c := u.view[i], &u.theme, &u.c
-	gd("SaveDC", dc)
-	c.begin(dc, float64(u.dpi)/96, 1e6)
-	defer func() {
-		c.end()
-		gd("RestoreDC", dc, ^uintptr(0))
-	}()
-	x, y := float64(r.l)/c.s, float64(r.t)/c.s
-	w, h := float64(r.w())/c.s, float64(r.h())/c.s
+	u.c.onto(dc, r, float64(u.dpi)/96, func(w, h float64) { u.paintRow(&u.c, i, w, h) })
+}
+
+// paintRow draws a folder's row w wide and h tall, from the top left corner.
+func (u *winUI) paintRow(c *canvas, i int, w, h float64) {
+	f, t := u.view[i], &u.theme
+	x, y := 0.0, 0.0
 	c.rect(x, y, w, h, t.bg)
 	if i > 0 {
 		c.rect(x, y, w, 1, t.line)
