@@ -691,7 +691,7 @@ func TestFindingProgramPaths(t *testing.T) {
 		t.Error("stray path accepted: " + d)
 	}
 	// A related one is, with JSON's doubled backslashes handled.
-	related := write("b.json", `{"exe":"D:\\\\Games\\\\Coolgame\\\\coolgame.exe"}`)
+	related := write("b.json", `{"exe":"D:\\Games\\Coolgame\\coolgame.exe"}`)
 	if d, k := findProgramPath(folder, []clueFile{{related, clueSettings}}); d != `D:\Games\Coolgame` || k != clueSettings {
 		t.Errorf("%q %q", d, k)
 	}
@@ -711,6 +711,26 @@ func TestFindingProgramPaths(t *testing.T) {
 	}
 	if got := pathsInText(`E:\SteamLibrary\steamapps\common\THE FINALS\Discovery\Content\Paks`); len(got) != 1 || got[0] != `E:\SteamLibrary\steamapps\common\THE FINALS` {
 		t.Errorf("%v", got)
+	}
+}
+
+// JSON writes one backslash as two. Those paths have to read the same as plain ones, or
+// the Steam program looks like an owner and a game's path isn't cut to its own folder.
+func TestPathsInJSON(t *testing.T) {
+	for plain, want := range map[string]string{
+		`C:\Program Files (x86)\Steam\steam.exe`:                             "",
+		`C:\Users\x\AppData\Local\Thing\thing.exe`:                           "",
+		`D:\Games\Coolgame\coolgame.exe`:                                     `D:\Games\Coolgame`,
+		`E:\Games\Moon\Moon_Data\Managed`:                                    `E:\Games\Moon`,
+		`E:\Lib\common\Sat\FactoryGame\Binaries\Win64\Sat.exe`:               `E:\Lib\common\Sat`,
+		`E:\SteamLibrary\steamapps\common\THE FINALS\Discovery\Content\Paks`: `E:\SteamLibrary\steamapps\common\THE FINALS`,
+	} {
+		doubled := strings.ReplaceAll(plain, `\`, `\\`)
+		for _, text := range []string{plain, `{"path":"` + doubled + `"}`, `{"inner":"` + strings.ReplaceAll(doubled, `\`, `\\`) + `"}`} {
+			if got := installDirFromLog(text); got != want {
+				t.Errorf("%s: got %q, want %q", text, got, want)
+			}
+		}
 	}
 }
 

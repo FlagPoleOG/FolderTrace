@@ -2137,8 +2137,9 @@ func clueKind(parts []string, base string, size int64) string {
 }
 
 var (
-	logPathRE   = regexp.MustCompile(`(?i)[a-z]:[\\/][^\r\n'"<>|*?:]*?(?:_Data|[\\/]Binaries[\\/]Win64|\.exe)`)
-	steamPathRE = regexp.MustCompile(`(?i)[a-z]:[\\/][^\r\n'"<>|*?:]*?[\\/]steamapps[\\/]common[\\/][^\\/\r\n'"<>|*?:]+`)
+	logPathRE      = regexp.MustCompile(`(?i)[a-z]:[\\/][^\r\n'"<>|*?:]*?(?:_Data|[\\/]Binaries[\\/]Win64|\.exe)`)
+	doubledSlashRE = regexp.MustCompile(`\\{2,}`)
+	steamPathRE    = regexp.MustCompile(`(?i)[a-z]:[\\/][^\r\n'"<>|*?:]*?[\\/]steamapps[\\/]common[\\/][^\\/\r\n'"<>|*?:]+`)
 )
 
 // Places that tell us nothing about who owns a folder. Almost anything can mention these.
@@ -2148,7 +2149,7 @@ var ignoredPathWords = []string{`\windows\`, `\appdata\`, `\programdata\`, `\com
 
 // pathsInText pulls every program location out of a file's text, as install folders.
 func pathsInText(text string) []string {
-	text = strings.ReplaceAll(text, `\\\\`, `\`) // JSON writes one backslash as two
+	text = doubledSlashRE.ReplaceAllString(text, `\`) // JSON writes one backslash as two
 	var out []string
 	add := func(dir string) {
 		if len(dir) > 3 {

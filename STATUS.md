@@ -6,6 +6,7 @@ One short page on where the app stands. Read it first; update it at the end of e
 - Source on `main`: 0.3.0 (Dec 21, 2026): the new look, with the map of folder sizes, Dim the color, and Windows' High Contrast colors. What the labels say and how they're decided hasn't changed from 0.2.6.
 - The version without the new look is still 0.2.6 at commit `6dab600`, so it can ship on its own: `git checkout 6dab600`. 0.2.6 (Dec 9, 2026): safer labels from the 0.2.5 review, including PR #2 (in-use folders no longer shown as leftover or empty).
 - Which version is live on the Microsoft Store right now: not confirmed here.
+- On `main` since 0.3.0, not in a build yet: program paths inside JSON settings files are read right. JSON doubles each backslash and the old code only undid four in a row, so a JSON file that mentions Steam could make Steam look like the owner. 0.2.6 has this bug too, and so did 0.2.5.
 
 ## In progress
 - 0.3.0 was checked with sample data under Wine at 100% and 200%, in every theme. Still to check on a real PC: the title bar color and window buttons, how Segoe UI fits, a real scan with hundreds of folders, and memory use.
@@ -30,4 +31,4 @@ One short page on where the app stands. Read it first; update it at the end of e
 - No GitHub releases or tags exist for any version.
 
 ## Last updated
-2026-12-21
+2026-12-22
