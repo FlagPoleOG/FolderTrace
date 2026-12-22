@@ -38,7 +38,6 @@ var (
 	procSendMessageW           = user32.NewProc("SendMessageW")
 	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
 	procShowWindow             = user32.NewProc("ShowWindow")
-	procMoveWindow             = user32.NewProc("MoveWindow")
 	procSetWindowPos           = user32.NewProc("SetWindowPos")
 	procGetClientRect          = user32.NewProc("GetClientRect")
 	procInvalidateRect         = user32.NewProc("InvalidateRect")
@@ -753,8 +752,10 @@ func (u *winUI) createControls() {
 	u.headOrig, _, _ = procSetWindowLongPtrW.Call(u.header, gwlpWndProc, headProc)
 }
 
+// move puts a control in its place, redrawn there. Windows would otherwise slide the
+// old picture along and leave pieces of it behind.
 func (u *winUI) move(h uintptr, r winRect) {
-	_, _, _ = procMoveWindow.Call(h, uintptr(r.l), uintptr(r.t), uintptr(r.w()), uintptr(r.h()), 1)
+	_, _, _ = procSetWindowPos.Call(h, 0, uintptr(r.l), uintptr(r.t), uintptr(r.w()), uintptr(r.h()), 0x4|0x10|0x100) // no z-order, activation or copied bits
 }
 
 func (u *winUI) show(h uintptr, on bool) {
