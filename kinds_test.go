@@ -93,9 +93,15 @@ func (f *fixture) build(line string) shape {
 	return s
 }
 
+// On Windows a truncate alone reserves actual disk space for the full file.
+var makeSparse = func(path string) {}
+
 func (f *fixture) sparse(rel string, size int64, ageDays int) {
 	f.t.Helper()
 	f.file(rel, 0, ageDays)
+	if size >= 1<<20 {
+		makeSparse(f.path(rel))
+	}
 	if err := os.Truncate(f.path(rel), size); err != nil {
 		f.t.Fatal(err)
 	}

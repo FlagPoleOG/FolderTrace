@@ -14,6 +14,12 @@ FolderTrace tells you which program each AppData folder belongs to, so you can f
 
 *The screenshot uses the built-in demo with sample data.*
 
+## Language
+
+FolderTrace follows the Windows display language. It uses Simplified Chinese for zh-CN, zh-SG and zh-Hans, and English otherwise. Open **•••** to choose Automatic, English or 简体中文. Changing languages starts a new scan and clears the checkboxes. FolderTrace remembers the choice in `%LOCALAPPDATA%\FolderTrace\settings.json`.
+
+Search finds kind tags in both English and the current language. CSV reports use UTF-8 with a BOM for Excel. Column names, labels and kind tags stay in English. Reasons and advice use the selected language.
+
 ## What it does
 
 FolderTrace looks at what's installed, your game libraries, shortcuts, Windows' record of programs you've run, and small log and settings files. Then it labels every folder:
@@ -49,6 +55,8 @@ go test ./...
 `packaging/build-msix.sh` builds the Microsoft Store package. Build with `-tags demo` to get the demo with sample data.
 
 The list of app names in `winget.dat` is rebuilt with `go run -tags genwinget`. The steps are at the top of `winget_gen.go`.
+
+To add a translation, copy `lang/en.json` to a new file in the same directory named for the language tag. Set the native menu name, the Windows display language prefixes to match and the spacing between sentences. Translate the messages, keeping the keys and format arguments. Use `%[2]s` and `%[1]s` to reverse two string arguments. Rebuild to include the new language.
 
 ## Feedback
 

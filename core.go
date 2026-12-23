@@ -5,7 +5,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -30,25 +29,28 @@ const (
 	VerdictEmpty
 )
 
-func (v Verdict) String() string {
+// Verdict and confidence are stable scan values. Only the UI uses display.
+func (v Verdict) String() string  { return english.text(v.key()) }
+func (v Verdict) display() string { return tr(v.key()) }
+func (v Verdict) key() string {
 	switch v {
 	case VerdictInUse:
-		return "In use"
+		return "status.active"
 	case VerdictWindows:
-		return "Windows or shared"
+		return "status.shared"
 	case VerdictLeftover:
-		return "Likely leftover"
+		return "status.leftover"
 	case VerdictEmpty:
-		return "Empty"
+		return "status.empty"
 	}
-	return "Not sure"
+	return "status.unsure"
 }
 
 // App is something the PC says is installed, or that a launcher knows about.
 type App struct {
 	Name      string
 	Publisher string
-	Source    string   // shown to the person, such as "your installed programs list"
+	Source    string   // stable source ID, also used for matching
 	Paths     []string // folders the app is installed in
 	Aliases   []string // other names, such as folders inside a game's install folder
 	Broken    bool     // Windows lists it, but its install folder is gone
@@ -120,27 +122,37 @@ type Folder struct {
 	About      string    // what the program inside says it is
 	inside     insides   // what the files inside look like, for Kind
 	before     *label    // the scan's own label, kept while a mark changes it
+
+	// These scan facts must never be inferred from localized sentences.
+	steamNamed     bool
+	hiddenNoted    bool
+	standardAdvice bool
+	ownerFromList  bool
 }
 
+func (f *Folder) canRemove() bool { return !f.Loose && f.Verdict != VerdictWindows }
+
 // Contains is a short summary of what's inside, biggest first.
-func (f *Folder) Contains() string {
+func (f *Folder) Contains() string { return current.contains(f) }
+
+func (l *catalog) contains(f *Folder) string {
 	if f.Files == 0 {
 		if f.Unreadable > 0 {
-			return "Couldn't read"
+			return l.text("inside.unreadable")
 		}
 		if f.Links > 0 {
-			return "Only links"
+			return l.text("inside.links")
 		}
-		return "Empty"
+		return l.text("status.empty")
 	}
 	type part struct {
 		name string
 		n    int64
 	}
-	parts := []part{{"cache and logs", f.CacheBytes}, {"program files", f.ProgBytes}, {"settings", f.ConfBytes}}
-	saves := f.savesName()
+	parts := []part{{l.text("inside.cache"), f.CacheBytes}, {l.text("inside.program"), f.ProgBytes}, {l.text("inside.settings"), f.ConfBytes}}
+	saves := l.savesName(f)
 	if other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes - f.SaveBytes; other > 0 {
-		parts = append(parts, part{"app data", other})
+		parts = append(parts, part{l.text("inside.data"), other})
 	}
 	sort.SliceStable(parts, func(i, j int) bool { return parts[i].n > parts[j].n })
 	var out []string
@@ -148,7 +160,7 @@ func (f *Folder) Contains() string {
 		out = append(out, saves)
 	}
 	if f.Profile {
-		out = append(out, "profile data")
+		out = append(out, l.text("inside.profile"))
 	}
 	for _, p := range parts {
 		if p.n > 0 && (f.Size < 10<<10 || p.n >= 1024) { // the same parts Breakdown lists
@@ -156,13 +168,13 @@ func (f *Folder) Contains() string {
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, "app data")
+		out = append(out, l.text("inside.data"))
 	}
 	if len(out) > 2 {
 		out = out[:2]
 	}
-	out[0] = strings.ToUpper(out[0][:1]) + out[0][1:]
-	return strings.Join(out, ", ")
+	out[0] = upperFirst(out[0])
+	return strings.Join(out, l.text("list.comma"))
 }
 
 // CacheNote is the one line shown after a cleanup that was mostly cache. Apps rebuild
@@ -171,7 +183,7 @@ func CacheNote(freed, cache int64) string {
 	if freed <= 0 || cache*2 <= freed {
 		return ""
 	}
-	return "Some of this was cache and may come back as you use those apps."
+	return tr("cleanup.cache")
 }
 
 // Breakdown formats how a folder's bytes split across cache, programs, settings, and other data.
@@ -182,21 +194,22 @@ func (f *Folder) Breakdown() string {
 	type part struct {
 		name string
 		n    int64
+		save bool
 	}
 	other := f.Size - f.CacheBytes - f.ProgBytes - f.ConfBytes - f.SaveBytes
 	if other < 0 {
 		other = 0
 	}
 	raw := []part{
-		{"cache & logs", f.CacheBytes},
-		{"programs", f.ProgBytes},
-		{"settings", f.ConfBytes},
+		{tr("inside.cacheShort"), f.CacheBytes, false},
+		{tr("inside.programs"), f.ProgBytes, false},
+		{tr("inside.settings"), f.ConfBytes, false},
 	}
 	if f.Saves {
-		raw = append(raw, part{f.savesName(), f.SaveBytes})
+		raw = append(raw, part{f.savesName(), f.SaveBytes, true})
 	}
 	if other > 0 && (f.CacheBytes > 0 || f.ProgBytes > 0 || f.ConfBytes > 0 || f.Saves) {
-		raw = append(raw, part{"other data", other})
+		raw = append(raw, part{tr("inside.other"), other, false})
 	}
 	sort.SliceStable(raw, func(i, j int) bool { return raw[i].n > raw[j].n })
 	var out []string
@@ -205,16 +218,16 @@ func (f *Folder) Breakdown() string {
 		left = 2 // saves always get their place, however small they are
 	}
 	for _, p := range raw {
-		if p.name == f.savesName() {
+		if p.save {
 			if f.Saves {
-				out = append(out, FormatSize(p.n)+" "+p.name)
+				out = append(out, tr("inside.bytes", FormatSize(p.n), p.name))
 			}
 			continue
 		}
 		if left == 0 || p.n <= 0 || (f.Size >= 10<<10 && p.n < 1024) {
 			continue
 		}
-		out = append(out, FormatSize(p.n)+" "+p.name)
+		out = append(out, tr("inside.bytes", FormatSize(p.n), p.name))
 		left--
 	}
 	return strings.Join(out, " · ")
@@ -222,11 +235,12 @@ func (f *Folder) Breakdown() string {
 
 // savesName is what to call the saves in a folder. A folder called save could be any
 // program's, so it takes a save file or other signs of a game to say game saves.
-func (f *Folder) savesName() string {
+func (f *Folder) savesName() string { return current.savesName(f) }
+func (l *catalog) savesName(f *Folder) string {
 	if f.gameSaves() {
-		return "game saves"
+		return l.text("inside.game")
 	}
-	return "saved data"
+	return l.text("inside.saved")
 }
 
 func (f *Folder) gameSaves() bool {
@@ -284,6 +298,10 @@ func listTargets(roots []Root) []*Folder {
 			name := d.Name()
 			path := filepath.Join(root.Path, name)
 			rel := root.Label + `\` + name
+			// Skip our settings directory before expanding containers or measuring files.
+			if strings.EqualFold(root.Label, "Local") && strings.EqualFold(name, "FolderTrace") {
+				continue
+			}
 			if containerNames[norm(name)] || strings.EqualFold(root.Label, "LocalLow") || isPublisherFolder(name, path) {
 				kids, kidFiles := subDirs(path)
 				if len(kids) > 0 {
@@ -805,34 +823,33 @@ func bestMatch(f *Folder, inv *Inventory) match {
 }
 
 // hiddenNote explains why a program FolderTrace calls installed isn't in Settings > Apps.
-const hiddenNote = "Installed, but its installer hides it from Settings > Apps."
+var hiddenNote = english.text("evidence.hidden")
 
 // noteHidden adds hiddenNote when the program that makes a folder In use is one of those.
 func noteHidden(f *Folder, a *App) {
-	if a == nil || !a.Hidden || hasEvidence(f, hiddenNote) {
+	if a == nil || !a.Hidden || f.hiddenNoted {
 		return
 	}
-	f.Evidence = append(f.Evidence, hiddenNote)
+	f.hiddenNoted = true
+	f.Evidence = append(f.Evidence, tr("evidence.hidden"))
 }
 
-const steamEvidence = "Named by the game data Steam keeps on this PC"
-
 const (
-	sourceInstalled = "your installed programs list"
-	sourceSteam     = "your Steam library"
-	sourceEpic      = "your Epic Games library"
-	sourceGOG       = "your GOG library"
-	sourceStore     = "your Microsoft Store apps"
-	sourceStart     = "your Start menu"
-	sourceProgFiles = "your Program Files folder"
-	sourceUserProgs = "your user Programs folder"
-	sourceStartup   = "your startup programs"
-	sourceShortcut  = "a shortcut on your Desktop or Start menu"
-	sourceRan       = "programs Windows remembers you running"
-	sourceTask      = "your scheduled tasks"
-	sourcePath      = "your PATH tools"
-	sourceDisk      = "a program folder on your drives"
-	sourceService   = "your Windows services"
+	sourceInstalled = "source.Installed"
+	sourceSteam     = "source.Steam"
+	sourceEpic      = "source.Epic"
+	sourceGOG       = "source.GOG"
+	sourceStore     = "source.Store"
+	sourceStart     = "source.Start"
+	sourceProgFiles = "source.ProgFiles"
+	sourceUserProgs = "source.UserProgs"
+	sourceStartup   = "source.Startup"
+	sourceShortcut  = "source.Shortcut"
+	sourceRan       = "source.Ran"
+	sourceTask      = "source.Task"
+	sourcePath      = "source.Path"
+	sourceDisk      = "source.Disk"
+	sourceService   = "source.Service"
 )
 
 func sourceRank(s string) int {
@@ -1072,7 +1089,7 @@ func tidyOwner(f *Folder) {
 				owner = "Windows"
 			}
 			f.Verdict, f.Confidence = VerdictWindows, "High"
-			f.Why = "This is part of Windows itself, not an app you installed."
+			f.Why = tr("reason.windows")
 		}
 	}
 	if owner != old {
@@ -1181,25 +1198,25 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 	if f.Loose {
 		f.Owner, f.Identified = "Windows and apps", true
 		f.Verdict, f.Confidence = VerdictWindows, "Medium"
-		f.Why = "These are files sitting loose in " + filepath.Base(f.Path) + ", not in their own folder. They're usually shared caches or app databases, and no single program can be named."
-		f.Advice = "Leave these alone. Windows or other apps may rely on them."
-		f.Evidence = append(f.Evidence, "Listed together because they aren't in a subfolder")
+		f.Why = tr("reason.loose", filepath.Base(f.Path))
+		f.Advice = tr("advice.loose")
+		f.Evidence = append(f.Evidence, tr("evidence.loose"))
 		return
 	}
 	if isPackageFolder(f) && strings.HasPrefix(strings.ToLower(f.Name), "cr.sb.") {
 		f.Owner, f.Identified = "Chrome or another Chromium browser", true
 		f.Verdict, f.Confidence = VerdictWindows, "High"
-		f.Why = "This is a sandbox folder made by Chrome, Edge, or another browser built on Chromium. It isn't a Microsoft Store app, even though it's stored with them."
-		f.Advice = "Leave this alone. The browser manages it."
-		f.Evidence = append(f.Evidence, "The folder name starts with cr.sb, Chromium's name for its sandboxes")
+		f.Why = tr("reason.sandbox")
+		f.Advice = tr("advice.browser")
+		f.Evidence = append(f.Evidence, tr("evidence.sandbox"))
 		return
 	}
 	if p := norm(parentName(f)); p == "temp" || p == "temporary" {
 		f.Owner, f.Identified = "Temporary files", true
 		f.Verdict, f.Confidence = VerdictWindows, "Medium"
-		f.Why = "This is inside a temporary folder, so whatever made it doesn't count on it staying."
-		f.Advice = "Leave this for now. Apps may still be using temporary files."
-		f.Evidence = append(f.Evidence, "Located in a temporary folder")
+		f.Why = tr("reason.temp")
+		f.Advice = tr("advice.temporary")
+		f.Evidence = append(f.Evidence, tr("evidence.temp"))
 		return
 	}
 	days := int(now.Sub(f.Newest).Hours() / 24)
@@ -1207,11 +1224,11 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 	empty := f.Files == 0 && f.Unreadable == 0 && f.Links == 0
 	age := FormatAge(f.Newest, now)
 	if f.Newest.IsZero() {
-		age = "at an unknown time"
+		age = tr("reason.unknownTime")
 	}
-	changed := "It last changed " + age + "."
-	if age == "today" {
-		changed = "It changed today."
+	changed := tr("reason.changed", age)
+	if !f.Newest.IsZero() && days <= 0 {
+		changed = tr("reason.today")
 	}
 	evidence := func(s string) { f.Evidence = append(f.Evidence, s) }
 
@@ -1256,10 +1273,11 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 	if !isPackageFolder(f) && (f.kb == nil || !f.kb.Group) {
 		listed = cleanName(inv.Steam.steamName(f))
 	}
-	namedBy := steamEvidence
+	listedBySteam := listed != ""
+	namedBy := "evidence.steam"
 	if listed == "" && f.kb != nil && !f.kb.Shared && !f.kb.Group {
 		// A name FolderTrace already knows can still be checked against what's installed.
-		listed, namedBy = f.kb.Owner, "FolderTrace recognizes this name from its built-in list"
+		listed, namedBy = f.kb.Owner, "evidence.builtIn"
 	}
 	if m.app != nil && m.score >= 60 {
 		f.app = m.app
@@ -1300,8 +1318,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 	case f.kb != nil && f.kb.Shared:
 		f.Owner, f.Identified = f.kb.Owner, true
 		f.Verdict, f.Confidence = VerdictWindows, "High"
-		f.Why = f.kb.Note
-		evidence("FolderTrace recognizes this name from its built-in list")
+		f.Why = tr(f.kb.Note)
+		evidence(tr("evidence.builtIn"))
 	case running:
 		f.Owner, f.Identified = proc.Name, true
 		if m.app != nil {
@@ -1312,17 +1330,17 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			f.Owner = p
 		}
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = f.Owner + " is running right now and uses this folder."
-		evidence("Running program: " + proc.Name)
+		f.Why = tr("reason.running", f.ownerText())
+		evidence(tr("evidence.running", proc.Name))
 		if m.app != nil {
-			evidence("Also found in " + m.app.Source)
+			evidence(tr("evidence.also", sourceText(m.app.Source)))
 			noteHidden(f, m.app)
 		}
 	case m.app != nil && m.app.Broken && m.score >= 60:
 		f.Owner, f.Identified = appName, true
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why = "Windows still lists " + appName + " as installed, but its install folder is gone, so it may have been removed badly. " + changed
-		evidence("Found in " + m.app.Source + ", but the install folder is missing")
+		f.Why = tr("reason.broken", f.describe(appName), changed)
+		evidence(tr("evidence.missingInstall", sourceText(m.app.Source)))
 	case m.app != nil && m.score >= 60:
 		f.Owner, f.Identified = appName, true
 		f.Verdict = VerdictInUse
@@ -1332,44 +1350,46 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		}
 		switch {
 		case m.how == "installed here":
-			f.Why = appName + " is installed in this folder."
+			f.Why = tr("reason.here", f.describe(appName))
 		case m.how == "inside its install folder":
-			f.Why = "This folder is part of " + appName + "'s install folder."
+			f.Why = tr("reason.inside", f.describe(appName))
 		case strings.HasPrefix(m.how, "alias:"):
-			f.Why = "This matches a folder or program inside " + appName + ", which is installed. Games often store data under a name like this."
+			f.Why = tr("reason.alias", f.describe(appName))
 		case m.how == "same company and product":
-			f.Why = "The programs inside are made by " + cleanName(who) + ", the same company as " + appName + ", which is installed, and their names match."
+			f.Why = tr("reason.company", cleanName(who), f.describe(appName))
 		case m.how == "same publisher":
 			f.Owner = cleanName(m.app.Publisher)
-			f.Why = "This matches the company behind " + appName + ", which is installed. Another app from the same company could also be using it."
+			f.Why = tr("reason.publisher", f.describe(appName))
 		case nameOnly(m.app):
 			f.Confidence = "Medium"
-			f.Why = "There's a shortcut called " + appName + ", so it's probably still installed, but FolderTrace couldn't find its program files."
+			f.Why = tr("reason.shortcut", f.describe(appName))
 		case m.score == 90:
-			f.Why = appName + " is installed, and this folder has the same name."
+			f.Why = tr("reason.sameName", f.describe(appName))
 		default:
-			f.Why = "This looks like it belongs to " + appName + ", which is installed. The names are similar, but not identical."
+			f.Why = tr("reason.similar", f.describe(appName))
 		}
-		evidence("Found in " + m.app.Source)
+		evidence(tr("evidence.source", sourceText(m.app.Source)))
 		noteHidden(f, m.app)
 		if m.app.Source == sourceDisk && len(m.app.Paths) > 0 {
-			f.Why = appName + " is in " + m.app.Paths[0] + ", and it uses this folder."
+			f.Why = tr("reason.disk", f.describe(appName), m.app.Paths[0])
 		}
 		if strings.HasPrefix(m.how, "alias:") {
-			evidence("Matching name inside it: " + strings.TrimPrefix(m.how, "alias:"))
+			evidence(tr("evidence.alias", strings.TrimPrefix(m.how, "alias:")))
 		}
 	case listedApp != nil && nameOnly(listedApp):
 		f.Owner, f.Identified = listed, true
 		f.Verdict, f.Confidence = VerdictInUse, "Medium"
-		f.Why = "This is " + listed + "'s folder. There's a shortcut for it, so it's probably still installed, but FolderTrace couldn't find its program files."
-		evidence(namedBy)
-		evidence("Found in " + listedApp.Source)
+		f.Why = tr("reason.listedShortcut", f.describe(listed))
+		f.steamNamed = listedBySteam
+		evidence(tr(namedBy))
+		evidence(tr("evidence.source", sourceText(listedApp.Source)))
 	case listedApp != nil:
 		f.Owner, f.Identified = listed, true
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = "This is " + listed + "'s folder, and " + listed + " is installed."
-		evidence(namedBy)
-		evidence("Found in " + listedApp.Source)
+		f.Why = tr("reason.listed", f.describe(listed), f.describe(listed))
+		f.steamNamed = listedBySteam
+		evidence(tr(namedBy))
+		evidence(tr("evidence.source", sourceText(listedApp.Source)))
 		noteHidden(f, listedApp)
 	case f.kb == nil && listed == "" && len(f.UsedBy) > 0 && !(f.RanFrom != "" && exists(f.RanFrom)):
 		// velopack's logs are full of Medal's install folder, so that's who it works for.
@@ -1387,17 +1407,17 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			names = append(names, name)
 		}
 		f.Owner, f.Identified = strings.Join(names, ", "), true
-		evidence("Read from a log file in this folder")
+		evidence(tr("evidence.log"))
 		switch {
 		case installed:
 			f.Verdict, f.Confidence = VerdictInUse, "High"
-			f.Why = "Its log files show it works for " + f.Owner + ", which is on this PC. Folders like this are usually an installer or updater that the program still relies on."
+			f.Why = tr("reason.logActive", f.ownerText())
 		case !empty && days > 30:
 			f.Verdict, f.Confidence = VerdictLeftover, "Medium"
-			f.Why = "Its log files show it worked for " + f.Owner + ", which is no longer on this PC. " + changed
+			f.Why = tr("reason.logGone", f.ownerText(), changed)
 		default:
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "Its log files show it worked for " + f.Owner + ", which is no longer on this PC, but this folder changed recently. " + changed
+			f.Why = tr("reason.logRecent", f.ownerText(), changed)
 		}
 	case f.RanFrom != "" && storeApp != nil:
 		// Store apps move to a new version folder on every update, so the exact path
@@ -1409,8 +1429,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		f.app = storeApp
 		f.Owner, f.Identified = owner, true
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = "Its " + f.RanSource + " says it ran from " + cleanName(storeApp.Name) + ", a Microsoft Store app that's still installed. The app has updated since, which is why that exact folder is gone."
-		evidence("Read from a " + f.RanSource + " in this folder")
+		f.Why = tr("reason.storeUpdated", sourceText(f.RanSource), cleanName(storeApp.Name))
+		evidence(tr("evidence.clue", sourceText(f.RanSource)))
 	case f.RanFrom != "" && exists(f.RanFrom):
 		owner, known := proper()
 		if !known {
@@ -1421,8 +1441,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		}
 		f.Owner, f.Identified = owner, true
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = "Its " + f.RanSource + " says it ran from " + f.RanFrom + ", and that folder is still there."
-		evidence("Read from a " + f.RanSource + " in this folder")
+		f.Why = tr("reason.runPath", sourceText(f.RanSource), f.RanFrom)
+		evidence(tr("evidence.clue", sourceText(f.RanSource)))
 	case f.RanFrom != "" && !driveConnected(f.RanFrom):
 		owner, known := proper()
 		if !known {
@@ -1433,8 +1453,8 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		}
 		f.Owner, f.Identified = owner, true
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why = "Its " + f.RanSource + " says it ran from " + f.RanFrom + ", but that drive isn't connected right now."
-		evidence("Read from a " + f.RanSource + " in this folder")
+		f.Why = tr("reason.offline", sourceText(f.RanSource), f.RanFrom)
+		evidence(tr("evidence.clue", sourceText(f.RanSource)))
 	case f.RanFrom != "" && !empty && days > 30:
 		owner, known := proper()
 		if !known {
@@ -1448,25 +1468,26 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		if f.RanSource == clueSettings {
 			f.Confidence = "Medium" // settings can hold old paths long after a move
 		}
-		f.Why = "Its " + f.RanSource + " says it ran from " + f.RanFrom + ", but that folder is gone. " + changed
-		evidence("Read from a " + f.RanSource + " in this folder")
+		f.Why = tr("reason.pathGone", sourceText(f.RanSource), f.RanFrom, changed)
+		evidence(tr("evidence.clue", sourceText(f.RanSource)))
 	case isMicrosoftChild(f):
 		f.Owner, f.Identified = "Microsoft", true
 		f.Verdict, f.Confidence = VerdictWindows, "Medium"
-		f.Why = "This is inside the Microsoft folder. It's part of Windows or a Microsoft app, but FolderTrace can't tell which one."
-		evidence("Located in a Microsoft folder")
+		f.Why = tr("reason.microsoft")
+		evidence(tr("evidence.microsoft"))
 	case isNvidiaChild(f):
 		f.Owner, f.Identified = "NVIDIA graphics driver", true
 		f.Verdict, f.Confidence = VerdictWindows, "Medium"
-		f.Why = "This is inside the NVIDIA folder, so your graphics driver or NVIDIA apps use it."
-		evidence("Located in an NVIDIA folder")
+		f.Why = tr("reason.nvidia")
+		evidence(tr("evidence.nvidia"))
 	case gone != nil && !empty && days > 30:
 		// The remembered name only counts if it's really about this folder. A checksum
 		// tool run from a Starfield folder doesn't make the folder that tool's.
 		f.Owner, f.Identified = cleanName(gone.Name), true
 		if listed != "" {
 			f.Owner = listed
-			evidence(namedBy)
+			f.steamNamed = listedBySteam
+			evidence(tr(namedBy))
 		} else if f.kb != nil {
 			f.Owner = f.kb.Owner
 		} else if !partOfName(tokens(f.Name), tokens(gone.Name)) && norm(f.Name) != norm(gone.Name) {
@@ -1479,7 +1500,7 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 			for i := range inv.Gone {
 				if a := &inv.Gone[i]; a.Source == sourceShortcut && strings.HasPrefix(norm(a.Name), name) {
 					f.Owner = cleanName(a.Name)
-					evidence("A shortcut called " + a.Name + " points to a program that's no longer there")
+					evidence(tr("evidence.shortcutGone", a.Name))
 					break
 				}
 			}
@@ -1487,22 +1508,22 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		if s := shortcutNamed(f, inv); s != "" {
 			f.Owner = s
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "The evidence conflicts. There's a shortcut called " + s + ", but the program isn't where Windows last saw it. " + changed
-			evidence("Windows remembers running it from a location that's now gone")
-			evidence("Shortcut found: " + s)
+			f.Why = tr("reason.conflict", s, changed)
+			evidence(tr("evidence.pathGone"))
+			evidence(tr("evidence.shortcut", s))
 			break
 		}
 		f.Verdict, f.Confidence = VerdictLeftover, "Medium"
 		if stale {
 			f.Confidence = "High"
 		}
-		f.Why = "You used to run " + f.Owner + ", but it isn't where Windows last saw it, so it was probably removed or moved. " + changed
-		evidence("Windows remembers running it, but the program is no longer in that location")
+		f.Why = tr("reason.gone", f.ownerText(), changed)
+		evidence(tr("evidence.gone"))
 	case f.kb != nil && f.kb.Group:
 		f.Owner, f.Identified = f.kb.Owner, true
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why = "Several programs from the same company or built with the same tools can share this folder, so FolderTrace can't tie it to just one. " + changed
-		evidence("FolderTrace recognizes this name from its built-in list")
+		f.Why = tr("reason.shared", changed)
+		evidence(tr("evidence.builtIn"))
 	case isPackageFolder(f):
 		f.Owner, f.Identified = friendlyPackage(f.Name), true
 		if looksRandom(strings.SplitN(f.Owner, " ", 2)[0]) || longHex.MatchString(f.Name) {
@@ -1510,17 +1531,17 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		}
 		if strings.HasPrefix(strings.ToLower(f.Name), "microsoft.") {
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "This is data for a Microsoft Store app that doesn't show as installed for your account. Some of these are built into Windows. " + changed
+			f.Why = tr("reason.storeWindows", changed)
 		} else if !empty && days <= 30 {
 			// Something touched it lately, so "not installed" can't be the whole story.
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "This is data for a Microsoft Store app that doesn't show as installed for your account, but something changed it recently. " + changed
+			f.Why = tr("reason.storeRecent", changed)
 		} else {
 			f.Verdict, f.Confidence = VerdictLeftover, "High"
-			f.Why = "This is data for a Microsoft Store app that doesn't show as installed for your account. " + changed
+			f.Why = tr("reason.storeGone", changed)
 		}
-		evidence("The folder name is a Microsoft Store package ID")
-		evidence("Not in your Microsoft Store apps")
+		evidence(tr("evidence.package"))
+		evidence(tr("evidence.storeGone"))
 	case empty:
 		f.Owner, f.Identified = "Unknown", false
 		if f.kb != nil {
@@ -1531,86 +1552,88 @@ func Classify(f *Folder, inv *Inventory, now time.Time) {
 		if days <= 30 {
 			// A program that's still installed often recreates its empty folder.
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "This folder is empty, but something changed it recently, so a program may still use it. Removing it frees no space."
+			f.Why = tr("reason.emptyRecent")
 		} else {
 			f.Verdict, f.Confidence = VerdictLeftover, "High"
-			f.Why = "This folder is empty, so nothing is using anything inside it."
+			f.Why = tr("reason.empty")
 		}
-		evidence("0 files inside")
+
 	default:
 		known := f.kb != nil
 		guess := ""
 		if known {
 			f.Owner, f.Identified = f.kb.Owner, true
-			evidence("FolderTrace recognizes this name from its built-in list")
+			evidence(tr("evidence.builtIn"))
 		} else if listed != "" {
 			f.Owner, f.Identified = listed, true
-			evidence(namedBy)
+			f.steamNamed = listedBySteam
+			evidence(tr(namedBy))
 		} else if p := usableProduct(f); p != "" {
 			f.Owner, f.Identified = p, true
-			evidence("Named by a program inside: " + filepath.Base(f.Exes[0]))
+			evidence(tr("evidence.exe", filepath.Base(f.Exes[0])))
 		} else if who != "" && !personName(who) {
 			f.Owner, f.Identified = cleanName(who), true
 		} else if guess = bestGuess(f); guess != "" {
 			f.Owner, f.Identified = guess, false
 			f.Guessed = true
-			evidence("The owner shown is only a guess from the folder's name")
+			evidence(tr("evidence.guessed"))
 		} else {
 			f.Owner, f.Identified = "Unknown", false
 		}
 		if !f.Identified && f.Product != "" && !genericProducts[norm(f.Product)] {
-			evidence("Has a program inside called " + cleanName(f.Product))
+			evidence(tr("evidence.product", cleanName(f.Product)))
 		}
-		subject := "No installed program, game, shortcut, or running app matches this folder."
+		subject := tr("reason.noMatch")
 		if f.Identified {
-			subject = f.Owner + " doesn't show as installed."
+			subject = tr("reason.notInstalled", f.ownerText())
 		}
-		evidence("No match in your installed programs, game libraries, shortcuts, or running apps")
+		evidence(tr("evidence.noMatch"))
 		hasProgram := len(f.Exes) > 0
 		switch {
 		case byCompany != nil:
 			// Another program from the same company is installed and may share this folder.
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = "It's made by " + cleanName(who) + ", and " + cleanName(byCompany.Name) + " from the same company is installed, so it may still use this folder. " + changed
-			evidence("Same company as " + cleanName(byCompany.Name) + ", found in " + byCompany.Source)
+			f.Why = tr("reason.sameMaker", cleanName(who), cleanName(byCompany.Name), changed)
+			evidence(tr("evidence.company", cleanName(byCompany.Name), sourceText(byCompany.Source)))
 		case hasProgram && !stale:
 			f.Verdict, f.Confidence = VerdictUnsure, "Low"
-			f.Why = subject + " It has a program inside and changed recently, so it may be a portable app you still use. " + changed
+			f.Why = tr("reason.portable", subject, changed)
 		case !stale:
 			f.Verdict, f.Confidence = VerdictUnsure, "Low"
-			f.Why = subject + " But something changed it " + age + ", so it may still be in use."
-			if age == "today" {
-				f.Why = subject + " But something changed it today, so it may still be in use."
+			f.Why = tr("reason.recent", subject, age)
+			if !f.Newest.IsZero() && days <= 0 {
+				f.Why = tr("reason.recentToday", subject)
 			}
 		case days > 365:
 			f.Verdict, f.Confidence = VerdictLeftover, "Medium"
-			f.Why = subject + " " + changed
+			f.Why = tr("reason.lastChange", subject, changed)
 		default:
 			f.Verdict, f.Confidence = VerdictLeftover, "Low"
-			f.Why = subject + " " + changed
+			f.Why = tr("reason.lastChange", subject, changed)
 		}
 	}
 	if f.Verdict == VerdictLeftover && byCompany != nil {
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why += " But " + cleanName(byCompany.Name) + ", from the same company, is installed and may still use it."
+		f.Why = tr("reason.publisherActive", f.Why, cleanName(byCompany.Name))
 	}
 	if f.Verdict == VerdictLeftover && f.Confidence == "High" && !stale {
 		// High means two independent signs: the evidence above, and months without use.
 		f.Confidence = "Medium"
 	}
 	if who != "" && f.Signer != "" && maker(f) == f.Signer {
-		evidence("Programs inside are digitally signed by " + f.Signer)
+		evidence(tr("evidence.signed", f.Signer))
 	} else if who != "" {
-		evidence("Programs inside say they're made by " + who)
+		evidence(tr("evidence.maker", who))
 	}
 	markEmpty(f, empty, days)
 	notLeftoverIfBlind(f)
 	if f.Unreadable > 0 {
-		evidence(fmt.Sprintf("%d items couldn't be read, so the size may be low", f.Unreadable))
+		evidence(plural("evidence.unreadable", f.Unreadable, f.Unreadable))
 	}
 	if f.Saves {
-		evidence("Possible save data: " + f.SaveHint)
+		evidence(tr("evidence.saves", f.SaveHint))
 	}
+	f.standardAdvice = true
 	f.Advice = advice(f)
 }
 
@@ -1619,9 +1642,9 @@ func notLeftoverIfBlind(f *Folder) {
 		return
 	}
 	f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-	f.Why = "FolderTrace couldn't look inside this folder (it's locked or only holds links to other places), so it can't tell whether anything in it is still used. " + f.Why
+	f.Why = tr("reason.unreadable", f.Why)
 	if f.Links > 0 {
-		f.Evidence = append(f.Evidence, fmt.Sprintf("Holds %d links or junctions to other folders", f.Links))
+		f.Evidence = append(f.Evidence, plural("evidence.links", f.Links, f.Links))
 	}
 }
 
@@ -1640,15 +1663,13 @@ func markEmpty(f *Folder, empty bool, days int) {
 	}
 	switch {
 	case was == VerdictInUse && who != "":
-		f.Why = "This folder is empty. " + who + " is still on this PC, so it may make the folder again if it's removed."
+		f.Why = tr("reason.emptyInstalled", f.describe(who))
 	case days <= 30:
-		f.Why = "This folder is empty, but something changed it recently, so a program may make it again if it's removed."
+		f.Why = tr("reason.emptyRecreated")
 	default:
-		f.Why = "This folder is empty, so there's nothing inside to lose."
+		f.Why = tr("reason.emptySafe")
 	}
-	if !hasEvidence(f, "0 files inside") {
-		f.Evidence = append(f.Evidence, "0 files inside")
-	}
+	f.Evidence = append(f.Evidence, tr("evidence.empty"))
 }
 
 func hasEvidence(f *Folder, s string) bool {
@@ -1769,9 +1790,9 @@ func lookupQuery(f *Folder) string {
 		parts = append(parts, p)
 	}
 	if f.Program {
-		parts = append(parts, "Program Files folder")
+		parts = append(parts, tr("lookup.program"))
 	} else {
-		parts = append(parts, "AppData", f.Root, "folder")
+		parts = append(parts, "AppData", f.Root, tr("lookup.folder"))
 	}
 	if who := maker(f); who != "" && companyKey(who) != companyKey(parentName(f)) {
 		parts = append(parts, cleanName(who))
@@ -1785,42 +1806,42 @@ func lookupURL(f *Folder) string {
 }
 
 func advice(f *Folder) string {
-	owner := f.Owner
+	owner := f.ownerText()
 	if !f.Identified && !f.Guessed {
-		owner = "whatever made this"
+		owner = tr("advice.unknown")
 	}
 	if f.kb != nil && f.kb.Advice != "" {
-		return f.kb.Advice
+		return tr(f.kb.Advice)
 	}
 	switch f.Verdict {
 	case VerdictEmpty:
-		return "Removing it frees no space and loses nothing. If a program still needs it, it will usually make it again."
+		return tr("advice.empty")
 	case VerdictWindows:
-		return "Leave this alone. Windows or other apps may rely on it."
+		return tr("advice.shared")
 	case VerdictInUse:
 		if f.Size > 50<<20 && f.CacheBytes*10 >= f.Size*7 {
-			return "Keep the folder. Most of it is cache, so look for a clear-cache option in " + owner + " if you need the space."
+			return tr("advice.cache", owner)
 		}
-		return "Keep this. Removing it could reset " + owner + " or sign you out."
+		return tr("advice.keep", owner)
 	case VerdictLeftover:
 		if f.Saves && f.gameSaves() {
-			return "Don't remove this without a backup. It looks like it holds game saves you can't download again."
+			return tr("advice.saves")
 		}
 		if f.Saves {
-			return "Don't remove this without a backup. It has a folder of saved data that you may not be able to get back."
+			return tr("advice.saved")
 		}
 		if f.Profile {
-			return "Back this up before removing it. It looks like it holds a profile, with things like logins or history."
+			return tr("advice.profile")
 		}
 		if f.Files == 0 && f.Unreadable == 0 && f.Links == 0 {
-			return "Safe to review. There's nothing inside."
+			return tr("advice.review")
 		}
-		return "Worth reviewing. If you don't use " + owner + " anymore, this is a removal candidate. Check it and choose Delete checked to move it to the Recycle Bin."
+		return tr("advice.candidate", owner)
 	}
 	if f.Saves {
-		return "Leave this for now. It may hold " + f.savesName() + ", so back it up before you remove it."
+		return tr("advice.backup", f.savesName())
 	}
-	return "Leave this for now. Open it and see if you recognize anything inside."
+	return tr("advice.look")
 }
 
 // packageLabel names a package that isn't installed from its ID alone:
@@ -1890,8 +1911,8 @@ func measureAndClassify(f *Folder, classify func(*Folder, *Inventory, time.Time)
 			if f.Loose {
 				f.Verdict = VerdictWindows
 			}
-			f.Why = fmt.Sprintf("FolderTrace hit an error reading this folder (%v), so it can't say who owns it.", r)
-			f.Advice = "Leave this unless you know what it is."
+			f.Why = tr("reason.error", r)
+			f.Advice = tr("advice.unsure")
 			ok = true
 		}
 	}()
@@ -1927,7 +1948,7 @@ func scanWith(targets []*Folder, classify func(*Folder, *Inventory, time.Time), 
 				mu.Unlock()
 				n := done.Add(1)
 				if report != nil {
-					report(Progress{int(n), len(targets), f.Rel})
+					report(Progress{int(n), len(targets), f.displayRel()})
 				}
 			}
 		}()
@@ -1986,7 +2007,7 @@ func FilterFolders(all []*Folder, verdict *Verdict, query string, sortCol int, s
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(f.Rel), q) && !strings.Contains(strings.ToLower(f.Owner), q) &&
-			!strings.Contains(strings.ToLower(f.Kind), q) {
+			!strings.Contains(strings.ToLower(f.Kind), q) && !strings.Contains(strings.ToLower(kindText(f.Kind)), q) && !strings.Contains(strings.ToLower(f.ownerText()), q) {
 			continue
 		}
 		view = append(view, f)
@@ -2000,7 +2021,9 @@ func FilterFolders(all []*Folder, verdict *Verdict, query string, sortCol int, s
 		case colOwner:
 			return strings.ToLower(a.Owner) < strings.ToLower(b.Owner)
 		case colStatus:
-			return a.Verdict.String() < b.Verdict.String()
+			// Preserve the original English alphabetical order in every language.
+			rank := [...]int{VerdictEmpty: 0, VerdictInUse: 1, VerdictLeftover: 2, VerdictUnsure: 3, VerdictWindows: 4}
+			return rank[a.Verdict] < rank[b.Verdict]
 		case colChanged:
 			return a.Newest.Before(b.Newest)
 		}
@@ -2053,40 +2076,37 @@ func Summarize(all []*Folder) Summary {
 func FormatSize(n int64) string {
 	switch {
 	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+		return tr("size.gb", float64(n)/(1<<30))
 	case n >= 1<<20:
-		return fmt.Sprintf("%.0f MB", float64(n)/(1<<20))
+		return tr("size.mb", float64(n)/(1<<20))
 	case n >= 1<<10:
-		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
+		return tr("size.kb", float64(n)/(1<<10))
 	case n == 0:
-		return "0 KB"
+		return tr("size.zero")
 	}
-	return "1 KB"
+	return tr("size.small")
 }
 
-func FormatAge(t, now time.Time) string {
+func FormatAge(t, now time.Time) string { return current.age(t, now) }
+
+func (l *catalog) age(t, now time.Time) string {
 	if t.IsZero() {
-		return "Unknown"
+		return l.text("age.unknown")
 	}
 	d := now.Sub(t)
 	days := int(d.Hours() / 24)
-	plural := func(n int, unit string) string {
-		if n == 1 {
-			return "1 " + unit + " ago"
-		}
-		return fmt.Sprintf("%d %ss ago", n, unit)
-	}
+
 	switch {
 	case days <= 0:
-		return "today"
+		return l.text("age.today")
 	case days < 2:
-		return "yesterday"
+		return l.text("age.yesterday")
 	case days < 60:
-		return plural(days, "day")
+		return l.plural("age.day", days, days)
 	case days < 730:
-		return plural(days/30, "month")
+		return l.plural("age.month", days/30, days/30)
 	}
-	return plural(days/365, "year")
+	return l.plural("age.year", days/365, days/365)
 }
 
 // parseLnk reads the local target path from a Windows .lnk file's bytes.
@@ -2574,11 +2594,11 @@ func useMarkLapsed(f *Folder, m UseMark, now time.Time, exists func(string) bool
 			}
 		}
 		if gone {
-			return "the program that was in it is gone"
+			return "gone"
 		}
 	}
 	if !f.Newest.IsZero() && now.Sub(f.Newest) > UseMarkStale && now.Sub(since) > UseMarkStale {
-		return "nothing has changed in it since " + f.Newest.Format("January 2006")
+		return "idle"
 	}
 	return ""
 }
@@ -2601,18 +2621,22 @@ func ApplyUseMarks(folders []*Folder, m UseMarks, now time.Time) {
 		f.before = &label{f.Verdict, f.Confidence, f.Why, f.Advice, append([]string(nil), f.Evidence...)}
 		day := mk.Since
 		if t, err := time.Parse("2006-01-02", mk.Since); err == nil {
-			day = t.Format("Jan 2, 2006")
+			day = t.Format(tr("date.day"))
 		}
 		if why := useMarkLapsed(f, mk, now, exists); why != "" {
 			f.UserLapsed = why
-			f.Why = "You marked this in use on " + day + ", but " + why + ". " + f.Why
-			f.Evidence = append([]string{"Your \"I use this\" mark from " + day + " no longer holds"}, f.Evidence...)
+			if why == "gone" {
+				f.Why = tr("mark.gone", day, f.Why)
+			} else {
+				f.Why = tr("mark.idle", day, f.Newest.Format(tr("date.month")), f.Why)
+			}
+			f.Evidence = append([]string{tr("mark.expired", day)}, f.Evidence...)
 			continue
 		}
 		f.UserSaid = true
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = "You marked this in use on " + day + ". FolderTrace keeps it that way while the programs in it are still there and something keeps using it."
-		f.Advice = "Keep this. Press I use this again if you stop using it."
-		f.Evidence = append([]string{"You said you use this"}, f.Evidence...)
+		f.Why = tr("mark.active", day)
+		f.Advice = tr("mark.advice")
+		f.Evidence = append([]string{tr("mark.said")}, f.Evidence...)
 	}
 }

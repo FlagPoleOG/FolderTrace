@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"strings"
 	"unsafe"
@@ -89,32 +88,40 @@ func (u *winUI) paint() {
 
 // ---- The color field ----
 
+// Keep long first-run messages readable even at the minimum window width.
+func (c *canvas) fitSize(text, font string, size, minimum, width float64) float64 {
+	for size > minimum && c.width(text, font, size) > width {
+		size--
+	}
+	return size
+}
+
 func (u *winUI) drawField(c *canvas) {
 	t := &u.theme
 	c.text("FolderTrace", edge, 33, disp, 21, t.fieldInk)
-	where := "AppData"
+	where := tr("tab.data")
 	if u.tab == idTabProg {
-		where = "Program Files"
+		where = tr("tab.program")
 	}
 	w := u.w - 2*edge
 	if u.scanning {
 		u.progMu.Lock()
 		p, stage := u.prog, u.stage
 		u.progMu.Unlock()
-		c.fit(stage, edge, 94, w, disp, 44, t.fieldInk)
-		c.fit("Nothing is removed unless you check it and choose Delete checked. Nothing leaves this PC.", edge, 120, w, body, 15, t.fieldSoft)
+		c.fit(stage, edge, 94, w, disp, c.fitSize(stage, disp, 44, 22, w), t.fieldInk)
+		c.fit(tr("scan.safe"), edge, 120, w, body, 15, t.fieldSoft)
 		u.drawReading(c, p)
 		return
 	}
 	big, sub := headline(u.sum, where, len(u.all) > 0)
 	if u.stats.CleanedCount > 0 {
-		sub += fmt.Sprintf("   Freed so far: %s (%s).", FormatSize(u.stats.CleanedBytes), folders(u.stats.CleanedCount))
+		sub += "   " + tr("title.freed", FormatSize(u.stats.CleanedBytes), folders(u.stats.CleanedCount))
 	}
 	if right, total := MarkScore(u.all, u.marks); total > 0 {
-		sub += fmt.Sprintf("   Your check: %d of %d right.", right, total)
+		sub += "   " + tr("title.score", right, total)
 	}
-	c.fit(big, edge, 94, w, disp, 44, t.fieldInk)
-	c.fit(sub, edge, 120, w, body, 15, t.fieldSoft)
+	c.fit(big, edge, 94, w, disp, c.fitSize(big, disp, 44, 22, w), t.fieldInk)
+	c.fit(sub, edge, 120, w, body, c.fitSize(sub, body, 15, 12, w), t.fieldSoft)
 	u.drawMap(c)
 }
 
@@ -166,9 +173,9 @@ func (u *winUI) drawMap(c *canvas) {
 	h := &u.tiles[u.hoverTile]
 	s := ""
 	if h.folder != nil {
-		s = fmt.Sprintf("%s · %s · %s", tileName(h.folder), FormatSize(h.size), u.cellText(h.folder, colStatus))
+		s = tr("map.hover", tileName(h.folder), FormatSize(h.size), u.cellText(h.folder, colStatus))
 	} else {
-		s = fmt.Sprintf("%s · %s together", h.name(), FormatSize(h.size))
+		s = tr("map.total", h.name(), FormatSize(h.size))
 	}
 	tw := min(c.width(s, semi, 13.5)+24, u.w-2*edge)
 	x := max(edge, min(u.w-edge-tw, h.x+(h.w-tileGap-tw)/2))
@@ -188,9 +195,9 @@ func (t *tile) name() string {
 		return tileName(t.folder)
 	}
 	if t.left {
-		return commas(len(t.group)) + " smaller leftovers"
+		return plural("map.left", len(t.group), commas(len(t.group)))
 	}
-	return commas(len(t.group)) + " smaller folders"
+	return plural("map.other", len(t.group), commas(len(t.group)))
 }
 
 func (u *winUI) drawTile(c *canvas, b *tile, hover bool) {
@@ -269,10 +276,11 @@ func (u *winUI) drawTile(c *canvas, b *tile, hover bool) {
 	}
 	font, size, second := semi, 14.5, FormatSize(b.size)
 	if b.group != nil { // two short lines fit where one long one wouldn't
-		name, second = commas(len(b.group))+" small", "folders"
+		key := "map.group"
 		if b.left {
-			second = "leftovers"
+			key = "map.groupLeft"
 		}
+		name, second, _ = strings.Cut(plural(key, len(b.group), commas(len(b.group))), "\n")
 	}
 	if big {
 		font, size = disp, 19
@@ -323,7 +331,7 @@ func (u *winUI) drawReading(c *canvas, p Progress) {
 	}
 	y := mapY + math.Ceil(float64(n)/float64(cols))*gh + 30
 	if p.Total > 0 {
-		c.text(commas(p.Done)+" of "+folders(p.Total), x, y, disp, 21, t.fieldInk)
+		c.text(tr("scan.count", commas(p.Done), folders(p.Total)), x, y, disp, 21, t.fieldInk)
 		y += 22
 	}
 	c.text(c.cutPath(p.Current, w, body, 14), x, y, body, 14, t.fieldSoft)
@@ -403,9 +411,9 @@ func (u *winUI) pickTile(b tile) {
 
 func (u *winUI) drawSteps(c *canvas) {
 	t := &u.theme
-	y := c.wrap("You can keep using your PC while this runs. FolderTrace reads names, sizes, dates, what's installed, and small log and settings files, but never browser data or passwords. Nothing leaves this PC.",
+	y := c.wrap(tr("scan.privacy"),
 		edge, u.fieldH+40, min(760, u.w-2*edge), body, 15, 23, t.muted) + 46
-	for i, s := range []string{"Checking what's installed on this PC", "Reading AppData folders", "Reading Program Files folders"} {
+	for i, s := range []string{tr("scan.stepInstall"), tr("scan.stepApp"), tr("scan.stepProgram")} {
 		ink, font := t.ink, semi
 		x := edge + 11
 		switch {
@@ -451,26 +459,26 @@ func (u *winUI) drawEmpty(c *canvas) {
 	t := &u.theme
 	x, y, w, h := edge, u.rowsY, u.listW, u.rowsH
 	c.box(x, y, w, h, 12, argb(t.surface, 1), argb(t.line, 1), 1)
-	head, sub := "No folders here", "Nothing on this tab has that label."
+	head, sub := tr("empty.title"), tr("empty.filter")
 	good := false
 	q := strings.TrimSpace(u.editText(u.search))
 	n := u.sum.Counts[VerdictUnsure]
 	switch {
 	case len(u.all) == 0:
-		head, sub = "No results yet", "Choose Scan again to try once more."
+		head, sub = tr("empty.yet"), tr("title.retry")
 	case q != "":
-		head, sub = "No match for “"+q+"”", "Press Esc to clear the search."
+		head, sub = tr("search.none", q), tr("search.escape")
 	case u.filter == idLeftover:
-		head, sub, good = "No leftovers here", "Everything found belongs to something you still have.", true
+		head, sub, good = tr("empty.clean"), tr("empty.installed"), true
 		if n == 1 {
-			sub = "1 folder is marked Not sure. It's worth a look next."
+			sub = tr("empty.unsureOne")
 		} else if n > 1 {
-			sub = commas(n) + " folders are marked Not sure. Those are worth a look next."
+			sub = tr("empty.unsure", commas(n))
 		}
 	case u.filter == idUnsure:
-		head, sub, good = "Nothing to sort out", "Every folder here has a likely owner or is safe to leave.", true
+		head, sub, good = tr("empty.clear"), tr("empty.safe"), true
 	case u.filter == idEmpty:
-		head, sub = "No empty folders", "Every folder here has something in it."
+		head, sub = tr("empty.noEmpty"), tr("empty.full")
 	}
 	cx, cy := x+w/2, y+h/2
 	if h > 150 {
@@ -490,15 +498,13 @@ func (u *winUI) drawEmpty(c *canvas) {
 	}
 }
 
-const trashNote = "Goes to the Recycle Bin, so you can put it back."
-
 // barLines is what the bar under the list says, over as many lines as it needs.
 func (u *winUI) barLines(c *canvas) []string {
 	s, w := u.msg, u.listW-36
 	if len(u.checked) > 0 {
 		w -= u.deleteW() + 12
 		if s == "" {
-			s = trashNote
+			s = tr("delete.note")
 		}
 	}
 	if s == "" {
@@ -554,7 +560,7 @@ func (u *winUI) checkbox(c *canvas, x, y float64, on bool) {
 func (u *winUI) allChecked() bool {
 	n := 0
 	for _, f := range u.view {
-		if f.Verdict == VerdictWindows {
+		if !f.canRemove() {
 			continue
 		}
 		if !u.checked[f.Path] {
@@ -572,6 +578,7 @@ func (u *winUI) drawListHead(dc uintptr, r winRect) {
 		c.rect(0, 0, float64(r.w())/c.s, h, t.bg)
 		c.rect(0, h-1, float64(r.w())/c.s, 1, t.line)
 		x := 0.0
+		titles := colTitles()
 		for i, cw := range u.cols {
 			switch {
 			case i == colPick:
@@ -581,7 +588,7 @@ func (u *winUI) drawListHead(dc uintptr, r winRect) {
 				if u.sortCol == i {
 					font, k = semi, t.ink
 				}
-				w := c.fit(colTitles[i], x, h/2+4, cw-18, font, 13, k)
+				w := c.fit(titles[i], x, h/2+4, cw-18, font, 13, k)
 				if u.sortCol == i {
 					ax, ay := x+min(w, cw-18)+6, h/2-2.5
 					p := []pt{{ax, ay}, {ax + 9, ay}, {ax + 4.5, ay + 5.5}}
@@ -624,20 +631,20 @@ func (u *winUI) paintRow(c *canvas, i int, w, h float64) {
 		c.box(x, y+3, w, h-5, 8, argb(t.tint, 1), argb(t.accent, 1), ew)
 	}
 	my := y + h/2 + 1
-	if f.Verdict != VerdictWindows {
+	if f.canRemove() {
 		u.checkbox(c, x+12, my, u.checked[f.Path])
 	}
 	x += u.cols[colPick]
-	k, name := t.ink, f.Owner
+	k, name := t.ink, f.ownerText()
 	if f.Guessed || !f.Identified {
 		k = mix(t.ink, t.muted, .55)
 	}
 	if name == "" {
-		name = "Unknown owner"
+		name = tr("card.unknown")
 	}
 	cw := u.cols[colOwner] - 16
 	c.fit(name, x, y+24, cw, semi, 15.5, k)
-	c.text(c.cutPath(f.Rel, cw, body, 12.5), x, y+42, body, 12.5, t.muted)
+	c.text(c.cutPath(f.displayRel(), cw, body, 12.5), x, y+42, body, 12.5, t.muted)
 	x += u.cols[colOwner]
 	c.text(FormatSize(f.Size), x, y+24, semi, 15.5, t.ink)
 	bw := u.cols[colSize] - 16
@@ -697,7 +704,7 @@ func (u *winUI) drawCase(c *canvas) {
 	const p = 20.0
 	f := u.selected()
 	if f == nil {
-		c.wrap("Select a folder to see who it probably belongs to and why.", x+p, y+36, w-2*p, body, 15, 22, t.muted)
+		c.wrap(tr("card.select"), x+p, y+36, w-2*p, body, 15, 22, t.muted)
 		return
 	}
 	bot := u.caseBtnY - 12
@@ -716,47 +723,45 @@ func (u *winUI) drawCase(c *canvas) {
 	if mk, ok := u.marks[markKey(f)]; ok && !mk.Right {
 		u.inputFrame(c, u.noteBox, u.focused(u.note))
 	}
-	c.fit("Is this label right?", x+p, y+h-p-btnH+22, w-2*p-170, body, 13.5, t.muted)
+	c.fit(tr("card.check"), x+p, y+h-p-btnH+22, w-2*p-180, body, 13.5, t.muted)
 }
 
 // caseText draws what's known about a folder and returns where it ended.
 func (u *winUI) caseText(c *canvas, f *Folder, x, y, w float64) float64 {
 	t := &u.theme
-	status, conf := f.Verdict.String(), " · "+strings.ToLower(f.Confidence)+" confidence"
+	status, conf := f.Verdict.display(), confidenceText(f.Confidence)
 	if f.UserSaid {
-		status, conf = "In use", " · you said so"
+		status, conf = tr("status.active"), tr("card.you")
 	}
 	u.statusMark(c, f.Verdict, x+7, y+27, 7.5, t.muted, t.warn, t.good, t.surface)
 	sw := c.text(status, x+22, y+32, semi, 14.5, u.verdictColor(f.Verdict))
 	c.fit(conf, x+22+sw, y+32, w-22-sw, body, 14.5, t.muted)
-	head := f.Owner
+	head := f.ownerText()
 	if !f.Identified && !f.Guessed || head == "" {
-		head = "Unknown owner"
+		head = tr("card.unknown")
 	}
 	// The kind goes beside a short name, so it takes no room from the advice below.
-	kindW, beside := c.width(f.Kind, semi, 13)+22, false
+	kind := kindText(f.Kind)
+	kindW, beside := c.width(kind, semi, 13)+22, false
 	if nw := c.width(head, disp, 30); f.Kind != "" && nw+12+kindW <= w {
 		beside = true
-		u.kindTag(c, f.Kind, x+nw+12, y+43.5, kindW)
+		u.kindTag(c, kind, x+nw+12, y+43.5, kindW)
 	}
 	y = c.wrap(head, x, y+66, w, disp, 30, 32, t.ink)
 	if f.Guessed {
 		y += 20
-		c.text("Guessed from the folder's name", x, y, body, 13.5, t.muted)
+		c.text(tr("card.guess"), x, y, body, 13.5, t.muted)
 	}
 	if f.Kind != "" && !beside {
-		u.kindTag(c, f.Kind, x, y+11, kindW)
+		u.kindTag(c, kind, x, y+11, kindW)
 		y += 36
 	}
-	files := " files"
-	if f.Files == 1 {
-		files = " file"
-	}
-	y = c.wrap(FormatSize(f.Size)+" in "+commas(f.Files)+files+" · "+f.Contains(), x, y+22, w, body, 13.5, 18, t.muted)
+	summary := plural("card.files", f.Files, FormatSize(f.Size), commas(f.Files), f.Contains())
+	y = c.wrap(summary, x, y+22, w, body, 13.5, 18, t.muted)
 	y += 18
 	c.text(c.cutPath(f.Path, w, body, 13.5), x, y, body, 13.5, t.muted)
 	if bd := f.Breakdown(); bd != "" {
-		y = c.wrap("Inside: "+bd, x, y+18, w, body, 13.5, 18, t.muted)
+		y = c.wrap(tr("card.inside", bd), x, y+18, w, body, 13.5, 18, t.muted)
 	}
 	y = c.wrap(f.Why, x, y+28, w, body, 15, 21, t.ink)
 	y = c.wrap(f.Advice, x, y+28, w, semi, 15, 21, t.ink)

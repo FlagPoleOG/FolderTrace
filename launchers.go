@@ -9,11 +9,11 @@ import (
 // files and registry keys the launcher keeps on this PC.
 
 const (
-	sourceUbisoft   = "your Ubisoft Connect library"
-	sourceEA        = "your EA app library"
-	sourceRiot      = "your Riot Client games"
-	sourceBattleNet = "your Battle.net library"
-	sourceXbox      = "your Xbox app games"
+	sourceUbisoft   = "source.Ubisoft"
+	sourceEA        = "source.EA"
+	sourceRiot      = "source.Riot"
+	sourceBattleNet = "source.BattleNet"
+	sourceXbox      = "source.Xbox"
 )
 
 // riotInstallPath reads product_install_full_path from a Riot product_settings.yaml.

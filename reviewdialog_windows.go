@@ -81,17 +81,17 @@ func askReview(hwnd uintptr) int {
 		idFeedbackBtn = 1002
 		idNotNowBtn   = 1003
 	)
-	main := "How's FolderTrace working for you?"
-	body := "If you have a minute, a rating or a note about what to fix helps a lot. This is the only time FolderTrace will ask."
+	main := tr("review.title")
+	body := tr("review.body")
 	pressed, ok := showChoiceDialog(hwnd, main, body, []dialogChoice{
-		{idRateBtn, "Rate it"},
-		{idFeedbackBtn, "Send feedback"},
-		{idNotNowBtn, "Not now"},
+		{idRateBtn, tr("review.rate")},
+		{idFeedbackBtn, tr("menu.feedback")},
+		{idNotNowBtn, tr("review.later")},
 	}, idNotNowBtn)
 	if !ok {
 		// No version 6 controls: fall back to a plain box with the same three choices.
 		title := wstr("FolderTrace")
-		text := wstr(main + "\n\nYes: rate it in the Microsoft Store\nNo: send feedback\nCancel: not now\n\nThis is the only time FolderTrace will ask.")
+		text := wstr(tr("review.fallback", main))
 		r, _, _ := procMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x3|0x40|0x200)
 		switch r {
 		case 6:
@@ -118,13 +118,13 @@ func askFeedback(hwnd uintptr) int {
 		idMailBtn   = 2003
 		idCancelBtn = 2004
 	)
-	main := "How would you like to send feedback?"
-	body := "You can use the quick form on secondshift.software, copy " + SupportEmail + " for webmail, or open your default email app."
+	main := tr("feedback.title")
+	body := tr("feedback.body", SupportEmail)
 	pressed, ok := showChoiceDialog(hwnd, main, body, []dialogChoice{
-		{idWebBtn, "Open feedback page"},
-		{idCopyBtn, "Copy support email"},
-		{idMailBtn, "Open email app"},
-		{idCancelBtn, "Cancel"},
+		{idWebBtn, tr("feedback.web")},
+		{idCopyBtn, tr("feedback.copy")},
+		{idMailBtn, tr("feedback.mail")},
+		{idCancelBtn, tr("feedback.cancel")},
 	}, idWebBtn)
 	if !ok {
 		return feedbackWeb

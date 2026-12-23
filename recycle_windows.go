@@ -59,19 +59,19 @@ const (
 func recycleBinRefusal(path string, size int64) string {
 	vol := filepath.VolumeName(path)
 	if len(vol) != 2 || vol[1] != ':' {
-		return "it isn't on a drive with a Recycle Bin"
+		return "bin.notDrive"
 	}
 	root := vol + `\`
 	r, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(wstr(root))))
 	if r != driveFixed {
-		return "its drive has no Recycle Bin"
+		return "bin.noBin"
 	}
 	for _, hive := range []syscall.Handle{syscall.HKEY_CURRENT_USER, syscall.HKEY_LOCAL_MACHINE} {
 		if k, ok := openKey(hive, `Software\Microsoft\Windows\CurrentVersion\Policies\Explorer`, 0); ok {
 			v, has := regDWORD(k, "NoRecycleFiles")
 			syscall.RegCloseKey(k)
 			if has && v != 0 {
-				return "the Recycle Bin is turned off on this PC"
+				return "bin.disabled"
 			}
 		}
 	}
@@ -80,7 +80,7 @@ func recycleBinRefusal(path string, size int64) string {
 		v, has := regDWORD(k, "NukeOnDelete")
 		syscall.RegCloseKey(k)
 		if has && v != 0 {
-			return "the Recycle Bin is set to delete files right away"
+			return "bin.immediate"
 		}
 	}
 	buf := make([]uint16, 64)
@@ -92,10 +92,10 @@ func recycleBinRefusal(path string, size int64) string {
 				maxMB, hasMax := regDWORD(k, "MaxCapacity")
 				syscall.RegCloseKey(k)
 				if hasNuke && nuke != 0 {
-					return "the Recycle Bin on " + vol + " is set to delete files right away"
+					return "bin.volume"
 				}
 				if hasMax && size > int64(maxMB)<<20 {
-					return "it's bigger than the Recycle Bin on " + vol + " can hold"
+					return "bin.capacity"
 				}
 			}
 		}
@@ -125,7 +125,10 @@ func recycle(hwnd uintptr, path string, size int64) (recycleResult, string) {
 		return recycleMissing, ""
 	}
 	if why := recycleBinRefusal(path, size); why != "" {
-		return recycleRefused, why
+		if why == "bin.volume" || why == "bin.capacity" {
+			return recycleRefused, tr(why, filepath.VolumeName(path))
+		}
+		return recycleRefused, tr(why)
 	}
 	from, err := syscall.UTF16FromString(path)
 	if err != nil {

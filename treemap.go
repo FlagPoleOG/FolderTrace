@@ -133,32 +133,31 @@ func layoutTiles(ts []tile, x, y, w, h float64) {
 // Windows, so they go by their folder instead.
 func tileName(f *Folder) string {
 	if f.Owner == "" || f.Verdict == VerdictWindows && strings.EqualFold(f.Owner, "Windows") {
+		if f.Loose {
+			return tr("owner.looseFiles")
+		}
 		_, name, ok := strings.Cut(f.Rel, `\`)
 		if ok {
 			return name
 		}
 		return f.Rel
 	}
-	return f.Owner
+	return f.ownerText()
 }
 
 // headline is the answer at the top of the window, with a quieter line under it.
 func headline(s Summary, where string, any bool) (big, sub string) {
 	switch {
 	case !any:
-		return "No results", "Choose Scan again to try once more."
+		return tr("title.none"), tr("title.retry")
 	case s.Counts[VerdictLeftover] == 0:
-		return "Nothing in " + where + " looks left over", FormatSize(s.Size) + " in " + folders(s.Folders) + " checked."
+		return tr("title.clean", where), tr("title.checked", FormatSize(s.Size), folders(s.Folders))
 	}
-	return FormatSize(s.LeftoverSize) + " in " + where + " looks left over",
-		commas(s.Counts[VerdictLeftover]) + " of " + folders(s.Folders) + ". Read why before removing anything."
+	return tr("title.left", FormatSize(s.LeftoverSize), where), tr("title.review", commas(s.Counts[VerdictLeftover]), folders(s.Folders))
 }
 
 func folders(n int) string {
-	if n == 1 {
-		return "1 folder"
-	}
-	return commas(n) + " folders"
+	return plural("count.folders", n, commas(n))
 }
 
 func commas(n int) string {

@@ -2,7 +2,7 @@
 # Builds the Microsoft Store package. The three identity values come from
 # Partner Center > FolderTrace > Product identity.
 #
-#   IDENTITY_NAME=... PUBLISHER=CN=... PUBLISHER_DISPLAY="Second Shift Software" VERSION=0.2.0.0 \
+#   IDENTITY_NAME=... PUBLISHER=CN=... PUBLISHER_DISPLAY="Second Shift Software" VERSION=0.5.0.0 \
 #   MAKEMSIX=/path/to/makemsix packaging/build-msix.sh
 #
 # makemsix comes from https://github.com/microsoft/msix-packaging. On Windows,
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 : "${IDENTITY_NAME:?Set IDENTITY_NAME from Partner Center}"
 : "${PUBLISHER:?Set PUBLISHER from Partner Center}"
 : "${PUBLISHER_DISPLAY:?Set PUBLISHER_DISPLAY from Partner Center}"
-: "${VERSION:?Set VERSION with four parts ending in .0, such as 0.2.0.0}"
+: "${VERSION:?Set VERSION with four parts ending in .0, such as 0.5.0.0}"
 stage=dist/msix-stage
 rm -rf "$stage"; mkdir -p "$stage/assets"
 go test ./...

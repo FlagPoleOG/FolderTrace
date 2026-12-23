@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
+
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -109,35 +109,31 @@ type cleanup struct {
 func (c cleanup) message() (msg string, problem bool) {
 	var parts []string
 	if c.moved > 0 || len(c.forGood)+len(c.unsure)+len(c.missing) == 0 {
-		noun := "folders"
-		if c.moved == 1 {
-			noun = "folder"
-		}
-		parts = append(parts, fmt.Sprintf("Moved %d %s (%s) to the Recycle Bin.", c.moved, noun, FormatSize(c.movedBytes)))
+		parts = append(parts, plural("cleanup.moved", c.moved, c.moved, FormatSize(c.movedBytes)))
 		if note := CacheNote(c.movedBytes, c.cacheBytes); note != "" {
 			parts = append(parts, note)
 		}
 	}
 	clean := len(parts)
 	if n := len(c.forGood); n == 1 {
-		parts = append(parts, "Windows deleted "+c.forGood[0]+" for good. It isn't in your Recycle Bin, so you can't put it back.")
+		parts = append(parts, tr("cleanup.permanent", c.forGood[0]))
 	} else if n > 1 {
-		parts = append(parts, fmt.Sprintf("Windows deleted %d for good: %s. They aren't in your Recycle Bin, so you can't put them back.", n, strings.Join(c.forGood, ", ")))
+		parts = append(parts, tr("cleanup.permanentMany", n, strings.Join(c.forGood, tr("list.comma"))))
 	}
 	if len(c.unsure) > 0 {
-		parts = append(parts, "Removed, but FolderTrace couldn't check whether the Recycle Bin has it: "+strings.Join(c.unsure, ", ")+".")
+		parts = append(parts, plural("cleanup.unverified", len(c.unsure), strings.Join(c.unsure, tr("list.comma"))))
 	}
 	if len(c.missing) > 0 {
-		parts = append(parts, "Already gone before FolderTrace got to it: "+strings.Join(c.missing, ", ")+".")
+		parts = append(parts, plural("cleanup.missing", len(c.missing), strings.Join(c.missing, tr("list.comma"))))
 	}
 	if c.canceled {
-		parts = append(parts, "You stopped it, so the rest were left alone.")
+		parts = append(parts, tr("cleanup.stopped"))
 	}
 	if len(c.refused) > 0 {
-		parts = append(parts, "Left alone because they can't go to the Recycle Bin, and FolderTrace never deletes permanently: "+strings.Join(c.refused, ", ")+".")
+		parts = append(parts, plural("cleanup.refused", len(c.refused), strings.Join(c.refused, tr("list.comma"))))
 	}
 	if len(c.failed) > 0 {
-		parts = append(parts, fmt.Sprintf("%d couldn't be removed, maybe because a program is using them: %s.", len(c.failed), strings.Join(c.failed, ", ")))
+		parts = append(parts, plural("cleanup.failed", len(c.failed), len(c.failed), strings.Join(c.failed, tr("list.comma"))))
 	}
-	return strings.Join(parts, " "), len(parts) > clean
+	return strings.Join(parts, sentenceGap()), len(parts) > clean
 }

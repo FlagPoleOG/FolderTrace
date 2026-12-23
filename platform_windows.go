@@ -993,7 +993,7 @@ func LoadInventory(forceSearch bool, stop *atomic.Bool, status func(stage, curre
 			defer func() {
 				if r := recover(); r != nil {
 					mu.Lock()
-					inv.Warnings = append(inv.Warnings, fmt.Sprint("One source couldn't be read: ", r))
+					inv.Warnings = append(inv.Warnings, tr("scan.source", r))
 					mu.Unlock()
 				}
 			}()
@@ -1068,9 +1068,9 @@ func loadPrograms2(inv *Inventory, force bool, stop *atomic.Bool, status func(st
 	full := force || first || time.Since(cache.FullScan) > fullSearchEvery
 	var fresh []ProgramDir
 	if full {
-		stage := "Searching your drives for programs..."
+		stage := tr("scan.drives")
 		if first {
-			stage = "First-time setup: searching your drives for programs. This can take a few minutes."
+			stage = tr("scan.first")
 		}
 		if status != nil {
 			status(stage, "")
@@ -1089,7 +1089,7 @@ func loadPrograms2(inv *Inventory, force bool, stop *atomic.Bool, status func(st
 			users = append(users, filepath.Join(v, "Desktop"), filepath.Join(v, "Documents"))
 		}
 		if status != nil {
-			status("Checking for new programs...", "")
+			status(tr("scan.new"), "")
 		}
 		fresh = searchPrograms(quickRoots(users, cache.Programs), 4, stop, nil)
 	}
@@ -1105,11 +1105,11 @@ func loadPrograms2(inv *Inventory, force bool, stop *atomic.Bool, status func(st
 	if full && len(fresh) > 0 {
 		cache.FullScan = time.Now()
 	} else if full {
-		inv.Warnings = append(inv.Warnings, "The drive search found no programs, so it will run again next time.")
+		inv.Warnings = append(inv.Warnings, tr("scan.noPrograms"))
 	}
 	cache.Programs = kept
 	if err := savePrograms(dir, cache); err != nil {
-		inv.Warnings = append(inv.Warnings, "FolderTrace couldn't save its program list, so it will search again next time.")
+		inv.Warnings = append(inv.Warnings, tr("scan.saveError"))
 	}
 	addProgramsToInventory(inv, kept, gone)
 }

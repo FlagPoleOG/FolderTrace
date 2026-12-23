@@ -8,8 +8,10 @@ package main
 import (
 	_ "embed"
 	"math"
+	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 	"unsafe"
 )
 
@@ -371,9 +373,20 @@ func (c *canvas) measured(draw func() float64) float64 {
 	return draw()
 }
 
-// face swaps the heading fonts for Segoe UI when s has letters they lack, such
-// as a game with a Japanese name.
+const (
+	hanBody = "Microsoft YaHei UI"
+	hanBold = "Microsoft YaHei UI Bold"
+)
+
+// Measure and draw Han text with YaHei. Other glyphs missing from the
+// heading faces retain the existing Segoe UI fallback.
 func face(name, s string) string {
+	if strings.IndexFunc(s, isHan) >= 0 {
+		if name == body {
+			return hanBody
+		}
+		return hanBold
+	}
 	if name != disp && name != mid {
 		return name
 	}
@@ -394,7 +407,10 @@ func (c *canvas) font(name string, size float64) uintptr {
 		c.fonts = map[string]uintptr{}
 	}
 	weight := uintptr(400)
-	if name == semi {
+	if name == hanBold {
+		name = hanBody
+		weight = 700
+	} else if name == semi {
 		weight = 600
 	}
 	f := gd("CreateFontW", uintptr(uint32(-c.px(size))), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wstr(name))))
@@ -452,25 +468,41 @@ func (c *canvas) fit(s string, x, y, w float64, name string, size float64, k uin
 	return c.text(c.cut(s, w, name, size), x, y, name, size, k, align...)
 }
 
-// lines breaks s into lines no wider than w. A single word that's too long is cut.
+// lines breaks s into lines no wider than w. Long words and paths continue on the next line.
 func (c *canvas) lines(s string, w float64, name string, size float64) []string {
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
-		ln := ""
-		for _, wd := range strings.Fields(para) {
-			t := strings.TrimSpace(ln + " " + wd)
-			if ln != "" && c.width(t, name, size) > w {
-				out = append(out, ln)
-				ln = wd
-			} else {
-				ln = t
+		r := []rune(strings.TrimSpace(para))
+		for len(r) > 0 {
+			// Measure with the same face used to draw each resulting line. Keep
+			// Latin words together and allow breaks between Chinese characters.
+			n := sort.Search(len(r), func(i int) bool { return c.width(string(r[:i+1]), name, size) > w })
+			if n < len(r) {
+				last := max(1, n)
+				for n > 0 && !lineBreak(r[n-1], r[n]) {
+					n--
+				}
+				if n == 0 { // a single long path or name
+					n = last
+				}
 			}
-		}
-		if ln != "" {
-			out = append(out, c.cut(ln, w, name, size))
+			out = append(out, strings.TrimSpace(string(r[:n])))
+			r = r[n:]
+			for len(r) > 0 && unicode.IsSpace(r[0]) {
+				r = r[1:]
+			}
 		}
 	}
 	return out
+}
+
+func isHan(r rune) bool { return r > 0x2fff && unicode.Is(unicode.Han, r) }
+
+func lineBreak(prev, next rune) bool {
+	if strings.ContainsRune("（《【“‘", prev) || strings.ContainsRune("。，、！？：；）》】”’…", next) {
+		return false
+	}
+	return unicode.IsSpace(prev) || unicode.IsSpace(next) || isHan(prev) || isHan(next) || strings.ContainsRune("。，、！？：；）》】”’", prev)
 }
 
 // wrap draws s over as many lines as it needs, lead apart, and returns the last

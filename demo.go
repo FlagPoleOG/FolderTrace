@@ -103,7 +103,7 @@ func demoSetup() (appRoots, progRoots []Root, inv *Inventory) {
 	at := func(rel string) string {
 		return filepath.Join(demoBase, filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/")))
 	}
-	src := "your installed programs list"
+	src := sourceInstalled
 	inv = &Inventory{Apps: []App{
 		{Name: "Discord", Publisher: "Discord Inc.", Source: src, Paths: []string{at(`Local\Discord`)}},
 		{Name: "Google Chrome", Publisher: "Google LLC", Source: src, Paths: []string{at(`Program Files\Google\Chrome`)}},

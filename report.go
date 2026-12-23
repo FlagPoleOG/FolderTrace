@@ -96,14 +96,20 @@ func ReportCSV(all []*Folder, m Marks, now time.Time) []byte {
 	var b bytes.Buffer
 	b.WriteString("\xEF\xBB\xBF")
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"Folder", "Location", "Belongs to", "Kind", "Named from evidence", "Status", "Confidence", "Size (bytes)", "Size", "Files",
-		"Last changed", "Last changed date", "Contains", "May hold saves", "Why", "Advice", "Evidence", "Related folders", "Your check", "What it really is"})
+	// Report labels are intentionally stable across UI languages.
+	_ = w.Write([]string{
+		english.text("csv.name"), english.text("csv.location"), english.text("csv.owner"), english.text("csv.kind"),
+		english.text("csv.identified"), english.text("csv.status"), english.text("csv.confidence"), english.text("csv.bytes"),
+		english.text("csv.size"), english.text("csv.files"), english.text("csv.changed"), english.text("csv.date"),
+		english.text("csv.contains"), english.text("csv.saves"), english.text("csv.why"), english.text("csv.advice"),
+		english.text("csv.evidence"), english.text("csv.related"), english.text("csv.check"), english.text("csv.actual"),
+	})
 	for _, f := range all {
 		check, actual := "", ""
 		if v, ok := m[markKey(f)]; ok {
-			check = "Wrong"
+			check = english.text("csv.wrong")
 			if v.Right {
-				check = "Right"
+				check = english.text("csv.right")
 			}
 			actual = v.Actual
 		}
@@ -113,13 +119,13 @@ func ReportCSV(all []*Folder, m Marks, now time.Time) []byte {
 		}
 		yes := func(on bool) string {
 			if on {
-				return "Yes"
+				return english.text("csv.yes")
 			}
-			return "No"
+			return english.text("csv.no")
 		}
 		_ = w.Write([]string{csvSafe(f.Name), csvSafe(f.Rel), csvSafe(f.Owner), f.Kind, yes(f.Identified), f.Verdict.String(), f.Confidence,
-			fmt.Sprint(f.Size), FormatSize(f.Size), fmt.Sprint(f.Files), FormatAge(f.Newest, now), date, f.Contains(), yes(f.Saves),
-			csvSafe(f.Why), csvSafe(f.Advice), csvSafe(strings.Join(f.Evidence, "; ")), csvSafe(RelatedText(f, now)), check, csvSafe(actual)})
+			fmt.Sprint(f.Size), FormatSize(f.Size), fmt.Sprint(f.Files), english.age(f.Newest, now), date, english.contains(f), yes(f.Saves),
+			csvSafe(f.Why), csvSafe(f.Advice), csvSafe(strings.Join(f.Evidence, "; ")), csvSafe(english.related(f)), check, csvSafe(actual)})
 	}
 	w.Flush()
 	return b.Bytes()
@@ -255,27 +261,28 @@ func AddCleanup(dir string, freed int64, count int) (Stats, error) {
 	return s, writeWithBackup(statsPath(dir), data)
 }
 
-// Settings holds local UI preferences (theme mode: "auto", "light", or "dark", and
-// whether the color across the top is turned down).
+// Settings holds the local language choice, theme mode and dimming preference.
 type Settings struct {
-	Theme string `json:"theme,omitempty"`
-	Dim   bool   `json:"dim,omitempty"`
+	Language string `json:"language,omitempty"`
+	Theme    string `json:"theme,omitempty"`
+	Dim      bool   `json:"dim,omitempty"`
 }
 
 func settingsPath(dir string) string { return filepath.Join(dir, "settings.json") }
 
 func LoadSettings(dir string) Settings {
 	if dir == "" {
-		return Settings{Theme: "auto"}
+		return Settings{Theme: "auto", Language: "auto"}
 	}
 	var s Settings
 	data, err := readWithBackup(settingsPath(dir))
 	if err != nil || json.Unmarshal(data, &s) != nil {
-		return Settings{Theme: "auto"}
+		return Settings{Theme: "auto", Language: "auto"}
 	}
 	if s.Theme != "light" && s.Theme != "dark" {
 		s.Theme = "auto"
 	}
+	s.Language = languageChoice(s.Language)
 	return s
 }
 

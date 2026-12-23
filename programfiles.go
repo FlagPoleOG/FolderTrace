@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,7 +95,7 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 	stale := !f.Newest.IsZero() && now.Sub(f.Newest) >= leftoverAge
 	empty := f.Files == 0 && f.Unreadable == 0 && f.Links == 0
 	age := FormatAge(f.Newest, now)
-	changed := "Its files last changed " + age + "."
+	changed := tr("program.changed", age)
 	if f.Newest.IsZero() {
 		changed = ""
 	}
@@ -105,11 +104,12 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 			return p, true
 		}
 		if e := lookupKB(f); e != nil && !e.Shared && !e.Group {
+			f.ownerFromList = true
 			return e.Owner, true
 		}
 		return readableName(f.Name), false
 	}
-	uninstallAdvice := "If you don't want it, uninstall it from Settings > Apps instead of deleting this folder."
+	uninstallAdvice := tr("program.uninstall")
 
 	if f.Loose || isWindowsProgramFolder(f) {
 		f.Owner, f.Identified = "Windows", true
@@ -117,17 +117,17 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 			f.Owner = "Shared program files"
 		}
 		f.Verdict, f.Confidence = VerdictWindows, "High"
-		f.Why = "This comes with Windows or is shared by many programs."
-		f.Advice = "Leave this alone."
-		evidence("A standard Windows or shared folder name")
+		f.Why = tr("program.shared")
+		f.Advice = tr("program.leave")
+		evidence(tr("program.standard"))
 		return
 	}
 	if empty {
 		f.Owner, f.Guessed = readableName(f.Name), true
 		f.Verdict, f.Confidence = VerdictEmpty, "High"
-		f.Why = "This folder is empty, so nothing is installed in it."
-		f.Advice = "Removing it frees no space and loses nothing. Deleting from Program Files needs administrator permission."
-		evidence("0 files inside")
+		f.Why = tr("program.empty")
+		f.Advice = tr("program.emptyAdmin")
+		evidence(tr("evidence.empty"))
 		return
 	}
 	if apps := appsPointingAt(f, inv); len(apps) > 0 {
@@ -138,22 +138,22 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 		switch {
 		case a.Source == sourceService:
 			f.Confidence = "High"
-			f.Why = "A Windows service, " + f.Owner + ", runs from here."
-			f.Advice = "Leave this. It goes away when you uninstall the program that added the service."
+			f.Why = tr("program.service", f.ownerText())
+			f.Advice = tr("program.serviceKeep")
 		case strongSources[a.Source]:
 			f.Confidence = "High"
-			f.Why = f.Owner + " is installed here."
+			f.Why = tr("program.here", f.ownerText())
 			f.Advice = uninstallAdvice
 		case a.Source == sourceRan:
 			f.Confidence = "Medium"
-			f.Why = "Windows remembers you running " + f.Owner + " from here, and it's still here. It isn't in your installed programs list, so it may have been copied here by hand."
-			f.Advice = "If you don't use it anymore, check Settings > Apps first. If it isn't listed there, this folder can be removed by hand."
+			f.Why = tr("program.ran", f.ownerText())
+			f.Advice = tr("program.manual")
 		default:
 			f.Confidence = "High"
-			f.Why = "A shortcut or startup entry runs " + f.Owner + " from here."
+			f.Why = tr("program.startup", f.ownerText())
 			f.Advice = uninstallAdvice
 		}
-		evidence("Found in " + a.Source)
+		evidence(tr("evidence.source", sourceText(a.Source)))
 		return
 	}
 	if proc, running := runningMatch(f, inv); running {
@@ -162,9 +162,9 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 			f.Owner = n
 		}
 		f.Verdict, f.Confidence = VerdictInUse, "High"
-		f.Why = f.Owner + " is running right now from here."
+		f.Why = tr("program.running", f.ownerText())
 		f.Advice = uninstallAdvice
-		evidence("Running program: " + proc.Name)
+		evidence(tr("evidence.running", proc.Name))
 		return
 	}
 	if hasDriverFiles(f.Path, 3) {
@@ -173,9 +173,9 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 			f.Owner = n
 		}
 		f.Verdict, f.Confidence = VerdictWindows, "Medium"
-		f.Why = "This holds driver files, which Windows loads for your hardware even when nothing else points here."
-		f.Advice = "Leave this. Remove drivers through Device Manager or the maker's uninstaller, not by deleting files."
-		evidence("Has driver files (.sys or .inf)")
+		f.Why = tr("program.driver")
+		f.Advice = tr("program.keepDriver")
+		evidence(tr("program.driverFiles"))
 		return
 	}
 	// Updaters and helpers count too: GoogleUpdater's only program is updater.exe.
@@ -195,48 +195,48 @@ func ClassifyProgram(f *Folder, inv *Inventory, now time.Time) {
 		switch {
 		case elsewhere == "":
 			f.Verdict, f.Confidence = VerdictInUse, "Medium"
-			f.Why = f.Owner + " is installed, and this folder has its name. Windows doesn't say where it's installed, so this is probably it."
+			f.Why = tr("program.sameName", f.ownerText())
 			f.Advice = uninstallAdvice
 		case hasProgram:
 			f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-			f.Why = f.Owner + " is installed, but in " + elsewhere + ", not here. This may be an older copy. " + changed
-			f.Advice = "Check which copy you actually open before removing either one."
+			f.Why = tr("program.otherCopy", f.ownerText(), elsewhere, changed)
+			f.Advice = tr("program.check")
 		default:
 			f.Verdict, f.Confidence = VerdictLeftover, "Medium"
-			f.Why = f.Owner + " is installed in " + elsewhere + ". This folder has no program in it, so it's probably left from an older install. " + changed
-			f.Advice = "Back up anything you want to keep, then this can be removed. Deleting from Program Files needs administrator permission."
+			f.Why = tr("program.old", f.ownerText(), elsewhere, changed)
+			f.Advice = tr("program.backup")
 		}
-		evidence("Found in " + a.Source)
+		evidence(tr("evidence.source", sourceText(a.Source)))
 		return
 	}
 	owner, known := name()
 	f.Owner, f.Identified, f.Guessed = owner, known, !known
 	if known {
-		evidence("Named by a program inside it")
+		evidence(tr("program.named"))
 	} else {
-		evidence("The owner shown is only the folder's name")
+		evidence(tr("program.guess"))
 	}
-	evidence("Not in your installed programs, game libraries, shortcuts, or run history")
+	evidence(tr("program.unlisted"))
 	switch {
 	case recent:
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why = "Nothing installed points here, but something changed it " + age + ", so it's probably still used by something. Programs that update in the background often look like this."
-		f.Advice = "Leave this unless you know what it is."
+		f.Why = tr("program.recent", age)
+		f.Advice = tr("advice.unsure")
 	case !hasProgram:
 		f.Verdict, f.Confidence = VerdictLeftover, "Medium"
 		if stale {
 			f.Confidence = "High"
 		}
-		f.Why = "Nothing installed points here, and there's no program left in it. Uninstallers often leave folders like this behind. " + changed
-		f.Advice = "Back up any settings you want to keep, then this can be removed. Deleting from Program Files needs administrator permission."
+		f.Why = tr("program.leftover", changed)
+		f.Advice = tr("program.backupSettings")
 	case veryOld:
 		f.Verdict, f.Confidence = VerdictLeftover, "Medium"
-		f.Why = "It has programs in it, but nothing installed points here, there's no shortcut to it, and Windows has no record of you running it. " + changed
-		f.Advice = "Check Settings > Apps first. If it isn't listed there and you don't use it, it can be removed by hand."
+		f.Why = tr("program.noLinks", changed)
+		f.Advice = tr("program.manualCheck")
 	default:
 		f.Verdict, f.Confidence = VerdictUnsure, "Medium"
-		f.Why = "It has programs in it, but Windows doesn't list it as installed. It may be something copied here by hand, or a recent install that registers itself differently. " + changed
-		f.Advice = "Leave this unless you know what it is."
+		f.Why = tr("program.unsure", changed)
+		f.Advice = tr("advice.unsure")
 	}
 	_, _ = days, stale
 }
@@ -321,9 +321,9 @@ func CrossReference(appData, progs []*Folder, now time.Time) {
 		for _, a := range p.Related {
 			if recent(a) && len(p.Exes) > 0 {
 				p.Verdict, p.Confidence = VerdictInUse, "Medium"
-				p.Why = "Windows doesn't list it as installed, but its AppData folder " + a.Rel + " changed " + FormatAge(a.Newest, now) + ", so the program is probably still used."
-				p.Advice = "Leave this unless you know you don't use it."
-				p.Evidence = append(p.Evidence, "Its AppData folder changed recently")
+				p.Why = tr("program.linked", a.Rel, FormatAge(a.Newest, now))
+				p.Advice = tr("program.keep")
+				p.Evidence = append(p.Evidence, tr("related.recent"))
 				break
 			}
 		}
@@ -337,8 +337,8 @@ func CrossReference(appData, progs []*Folder, now time.Time) {
 		for _, p := range a.Related {
 			if p.Verdict == VerdictLeftover && !recent(a) {
 				a.Verdict, a.Confidence = VerdictUnsure, "Medium"
-				a.Why = fmt.Sprintf("Its program folder %s is still there, but nothing installed points to it and it looks left behind, so this may be left over too. It last changed %s.", p.Path, FormatAge(a.Newest, now))
-				a.Evidence = append(a.Evidence, "Its Program Files folder looks left over")
+				a.Why = tr("related.reason", p.Path, FormatAge(a.Newest, now))
+				a.Evidence = append(a.Evidence, tr("related.old"))
 				break
 			}
 		}
@@ -346,28 +346,27 @@ func CrossReference(appData, progs []*Folder, now time.Time) {
 }
 
 // RelatedText describes the matching folders for the details panel and the report.
-func RelatedText(f *Folder, now time.Time) string {
+func RelatedText(f *Folder, now time.Time) string { return current.related(f) }
+
+func (l *catalog) related(f *Folder) string {
 	if len(f.Related) == 0 {
 		return ""
 	}
 	var parts []string
 	for i, r := range f.Related {
 		if i == 4 {
-			parts = append(parts, fmt.Sprintf("and %d more", len(f.Related)-4))
+			parts = append(parts, l.text("related.more", len(f.Related)-4))
 			break
 		}
 		where := r.Rel
 		if r.Program {
 			where = r.Path
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s, %s)", where, FormatSize(r.Size), strings.ToLower(r.Verdict.String())))
+		parts = append(parts, l.text("related.item", where, FormatSize(r.Size), strings.ToLower(l.text(r.Verdict.key()))))
 	}
-	label := "Its AppData: "
-	if !f.Program {
-		label = "Its program folder: "
-		if len(f.Related) > 1 {
-			label = "Its program folders: "
-		}
+	items := strings.Join(parts, l.text("list.semicolon"))
+	if f.Program {
+		return l.text("related.app", items)
 	}
-	return label + strings.Join(parts, "; ")
+	return l.plural("related.program", len(f.Related), items)
 }

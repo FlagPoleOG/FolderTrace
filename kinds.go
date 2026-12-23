@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -23,11 +24,11 @@ type kindClue struct {
 }
 
 const (
-	fromInside  = "the files inside"
-	fromList    = "Microsoft's public app list"
-	fromProgram = "what its program says about itself"
-	fromLibrary = "your game libraries"
-	fromName    = "FolderTrace's built-in list"
+	fromInside  = "source.fromInside"
+	fromList    = "source.fromList"
+	fromProgram = "source.fromProgram"
+	fromLibrary = "source.fromLibrary"
+	fromName    = "source.fromName"
 )
 
 // setKind sets f.Kind. It runs after the label is decided and never changes it.
@@ -43,9 +44,6 @@ func setKind(f *Folder, inv *Inventory) {
 	known := ""
 	if f.kb != nil {
 		known = f.kb.Kind
-		if known == "" && strings.HasSuffix(f.kb.Owner, "emulator)") {
-			known = kindEmulator
-		}
 	}
 	if known != "" {
 		clues = append(clues, kindClue{kind: known, strong: true, from: fromName})
@@ -134,11 +132,14 @@ func decideKind(clues []kindClue) (kind, from string) {
 	}
 	var names []string
 	for _, c := range clues {
-		if family(c.kind) == best && !strings.Contains(strings.Join(names, "|"), c.from) {
+		if family(c.kind) == best && !slices.Contains(names, c.from) {
 			names = append(names, c.from)
 		}
 	}
-	return kind, strings.Join(names, " and ")
+	for i, id := range names {
+		names[i] = sourceText(id)
+	}
+	return kind, strings.Join(names, tr("list.and"))
 }
 
 // ---- Clue 1: what's inside ----
@@ -468,7 +469,7 @@ func libraryClue(f *Folder, inv *Inventory) []kindClue {
 	if ownApp(f) {
 		source = f.app.Source
 	}
-	named := hasEvidence(f, steamEvidence)
+	named := f.steamNamed
 	if source == sourceSteam || named {
 		// Steam also sells programs like Wallpaper Engine, and says which is which.
 		switch inv.Steam.kindOf(f.Owner) {
@@ -545,23 +546,19 @@ func programClue(f *Folder) []kindClue {
 
 // ---- After the kind is known ----
 
-// uvCacheHelp is for uv's cache. uv's own guide says never to change it by hand.
-const uvCacheHelp = "Keep the folder, and don't delete files in it by hand. To free up space, open Terminal and run: uv cache clean"
-
 // finishKind tags a folder and settles the wording that depends on what sort of app it
 // is. The label, how sure it is, and what can be removed are all decided before this.
 func finishKind(f *Folder, inv *Inventory) {
-	usual := !f.Program && f.Advice == advice(f)
 	setKind(f, inv)
 	if b := f.buried; b != nil && !f.Saves {
 		// Saves inside a cache folder. A code package's test files look the same, so
 		// they need to be in a game, or in something that could be one and might go.
 		if family(f.Kind) == kindGame || b.sure && f.Verdict != VerdictInUse && family(f.Kind) != kindDev {
 			f.Saves, f.SaveFiles, f.SaveHint = true, b.sure, b.hint
-			f.Evidence = append(f.Evidence, "Possible save data: "+f.SaveHint)
+			f.Evidence = append(f.Evidence, tr("evidence.saves", f.SaveHint))
 		}
 	}
-	if usual {
+	if f.standardAdvice {
 		f.Advice = advice(f)
 	}
 	if f.inside.has(markUVCache) && norm(f.Name) == "uv" {
@@ -569,12 +566,12 @@ func finishKind(f *Folder, inv *Inventory) {
 			f.Owner = "uv"
 			f.Why = strings.ReplaceAll(f.Why, "Uv ", "uv ")
 		}
-		f.Why += " uv installs Python and Python packages, and this is where it keeps its downloads."
+		f.Why = tr("reason.uv", f.Why)
 		if f.Verdict == VerdictInUse {
-			f.Advice = uvCacheHelp
+			f.Advice = tr("advice.uv")
 		}
 	}
 	if f.Kind != "" {
-		f.Evidence = append(f.Evidence, "Tagged "+f.Kind+" from "+f.KindFrom)
+		f.Evidence = append(f.Evidence, tr("evidence.kind", kindText(f.Kind), f.KindFrom))
 	}
 }

@@ -373,6 +373,7 @@ type control struct {
 	hwnd  uintptr
 	id    int
 	kind  int
+	key   string
 	text  string
 	count string // beside a filter's name
 	on    bool
@@ -380,7 +381,9 @@ type control struct {
 	orig  uintptr
 }
 
-var colTitles = []string{"", "Belongs to", "Size", "Last changed", "Status", "Folder"}
+func colTitles() []string {
+	return []string{"", tr("column.owner"), tr("column.size"), tr("column.changed"), tr("column.status"), tr("column.folder")}
+}
 
 type winUI struct {
 	hwnd, instance, list, header uintptr
@@ -462,6 +465,7 @@ func runUI() {
 	u.uses = LoadUseMarks(u.dataDir)
 	u.stats = LoadStats(u.dataDir)
 	u.settings = LoadSettings(u.dataDir)
+	setLanguage(u.settings.Language, windowsLanguage())
 	theUI = u
 	icc := initCommon{size: 8, icc: 0x1 | 0x4000}
 	_, _, _ = procInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
@@ -484,14 +488,14 @@ func runUI() {
 		lpszClassName: wstr(windowClassName), hIcon: large, hIconSm: small, hCursor: cursor}
 	wc.cbSize = uint32(unsafe.Sizeof(wc))
 	if r, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		fatal("FolderTrace couldn't create its window: " + err.Error())
+		fatal(tr("error.window", err.Error()))
 	}
 	cw := uintptr(cwUseDefault)
 	hwnd, _, err := procCreateWindowExW.Call(wsExControlParent, uintptr(unsafe.Pointer(wstr(windowClassName))),
 		uintptr(unsafe.Pointer(wstr("FolderTrace"))), wsOverlappedWindow|wsClipChildren,
 		cw, cw, uintptr(u.S(1240)), uintptr(u.S(820)), 0, 0, u.instance, 0)
 	if hwnd == 0 {
-		fatal("FolderTrace couldn't create its window: " + err.Error())
+		fatal(tr("error.window", err.Error()))
 	}
 	u.hwnd = hwnd
 	if procGetDpiForWindow.Find() == nil {
@@ -569,7 +573,7 @@ func (u *winUI) applyTheme() {
 func (u *winUI) setThemeMode(mode string) {
 	u.settings.Theme = mode
 	if err := SaveSettings(u.dataDir, u.settings); err != nil {
-		u.setMsg("Theme preference couldn't be saved: "+err.Error(), true)
+		u.setMsg(tr("error.theme", err.Error()), true)
 	}
 	u.applyTheme()
 }
@@ -621,7 +625,7 @@ func (u *winUI) makeFonts() {
 		_, _, _ = procDeleteObject.Call(u.fBody)
 	}
 	u.fBody, _, _ = procCreateFontW.Call(uintptr(int64(-int64(u.S(15)))), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
-		uintptr(unsafe.Pointer(wstr(body))))
+		uintptr(unsafe.Pointer(wstr(editFace()))))
 	for _, c := range u.controls {
 		send(c.hwnd, wmSetFont, u.fBody, 1)
 	}
@@ -695,10 +699,11 @@ var headProc = syscall.NewCallback(func(hwnd, msg, wParam, lParam uintptr) uintp
 	return r
 })
 
-func (u *winUI) addButton(id, kind int, text string) *control {
+func (u *winUI) addButton(id, kind int, key string) *control {
+	text := tr(key)
 	h, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(wstr("BUTTON"))), uintptr(unsafe.Pointer(wstr(text))),
 		wsChild|wsVisible|wsTabStop|bsOwnerDraw, 0, 0, 10, 10, u.hwnd, uintptr(id), u.instance, 0)
-	c := &control{hwnd: h, id: id, kind: kind, text: text}
+	c := &control{hwnd: h, id: id, kind: kind, text: text, key: key}
 	u.controls[id] = c
 	u.byHwnd[h] = c
 	c.orig, _, _ = procSetWindowLongPtrW.Call(h, gwlpWndProc, buttonProc)
@@ -715,30 +720,30 @@ func (u *winUI) addEdit(id int, cue string) uintptr {
 }
 
 func (u *winUI) createControls() {
-	u.addButton(idTabApp, kindTab, "AppData").on = true
-	u.addButton(idTabProg, kindTab, "Program Files")
-	u.addButton(idLeftover, kindFilter, "Left over").on = true
-	u.addButton(idUnsure, kindFilter, "Not sure")
-	u.addButton(idEmpty, kindFilter, "Empty")
-	u.addButton(idAll, kindFilter, "Everything")
-	u.addButton(idRescan, kindField, "Scan again")
-	u.addButton(idStop, kindField, "Stop")
-	u.addButton(idMore, kindField, "•••")
-	u.addButton(idOpen, kindPrimary, "Open folder")
-	u.addButton(idLookup, kindSecondary, "Look it up")
-	u.addButton(idUseThis, kindToggle, "I use this")
-	u.addButton(idDelete, kindPrimary, "Delete checked")
-	u.addButton(idRight, kindMark, "Right")
-	u.addButton(idWrong, kindMark, "Wrong")
-	u.search = u.addEdit(idSearch, "Search")
-	u.note = u.addEdit(idNote, "What is it really? (optional)")
+	u.addButton(idTabApp, kindTab, "tab.data").on = true
+	u.addButton(idTabProg, kindTab, "tab.program")
+	u.addButton(idLeftover, kindFilter, "filter.left").on = true
+	u.addButton(idUnsure, kindFilter, "status.unsure")
+	u.addButton(idEmpty, kindFilter, "status.empty")
+	u.addButton(idAll, kindFilter, "filter.all")
+	u.addButton(idRescan, kindField, "action.scan")
+	u.addButton(idStop, kindField, "action.stop")
+	u.addButton(idMore, kindField, "action.more")
+	u.addButton(idOpen, kindPrimary, "action.open")
+	u.addButton(idLookup, kindSecondary, "action.lookup")
+	u.addButton(idUseThis, kindToggle, "action.use")
+	u.addButton(idDelete, kindPrimary, "action.delete")
+	u.addButton(idRight, kindMark, "action.right")
+	u.addButton(idWrong, kindMark, "action.wrong")
+	u.search = u.addEdit(idSearch, tr("field.search"))
+	u.note = u.addEdit(idNote, tr("field.note"))
 
 	h, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(wstr("SysListView32"))), uintptr(unsafe.Pointer(wstr(""))),
 		wsChild|wsVisible|wsTabStop|lvsReport|lvsSingleSel|lvsShowSel|lvsOwnerData, 0, 0, 10, 10, u.hwnd, idList, u.instance, 0)
 	u.list = h
 	send(h, wmSetFont, u.fBody, 1)
 	send(h, lvmSetExtStyle, 0, 0x20|0x10000) // full row select, double buffer
-	for i, title := range colTitles {
+	for i, title := range colTitles() {
 		col := lvColumn{mask: 0x1 | 0x2 | 0x4 | 0x8, cx: u.S(100), pszText: wstr(title), iSubItem: int32(i)}
 		if i == colSize {
 			col.fmt = 0 // headers are drawn left aligned, so keep values under them
@@ -787,9 +792,9 @@ func (u *winUI) editText(h uintptr) string {
 func (u *winUI) checkText(f *Folder) string {
 	if m, ok := u.marks[markKey(f)]; ok {
 		if m.Right {
-			return "Right"
+			return tr("action.right")
 		}
-		return "Wrong"
+		return tr("action.wrong")
 	}
 	return ""
 }
@@ -874,14 +879,14 @@ func (u *winUI) updateCounts() {
 	set := func(id int, label string, n int) {
 		c := u.controls[id]
 		c.text, c.count = label, commas(n)
-		_, _, _ = procSetWindowTextW.Call(c.hwnd, uintptr(unsafe.Pointer(wstr(label+", "+c.count)))) // for screen readers
+		_, _, _ = procSetWindowTextW.Call(c.hwnd, uintptr(unsafe.Pointer(wstr(tr("filter.count", label, c.count))))) // for screen readers
 		_, _, _ = procInvalidateRect.Call(c.hwnd, 0, 0)
 	}
 	u.tiles, u.hoverTile = mapTiles(u.all), -1
-	set(idLeftover, "Left over", u.sum.Counts[VerdictLeftover])
-	set(idUnsure, "Not sure", u.sum.Counts[VerdictUnsure])
-	set(idEmpty, "Empty", u.sum.Counts[VerdictEmpty])
-	set(idAll, "Everything", u.sum.Folders)
+	set(idLeftover, tr("filter.left"), u.sum.Counts[VerdictLeftover])
+	set(idUnsure, tr("status.unsure"), u.sum.Counts[VerdictUnsure])
+	set(idEmpty, tr("status.empty"), u.sum.Counts[VerdictEmpty])
+	set(idAll, tr("filter.all"), u.sum.Folders)
 }
 
 // ---- Scanning ----
@@ -892,7 +897,7 @@ func (u *winUI) startScan(forceSearch bool) {
 	}
 	u.scanning, u.msg, u.msgErr = true, "", false
 	u.stop = &atomic.Bool{}
-	u.stage = "Checking what's installed on this PC..."
+	u.stage = tr("scan.check")
 	u.prog, u.step = Progress{}, 0
 	u.layout()
 	u.invalidateAll()
@@ -920,7 +925,7 @@ func (u *winUI) startScan(forceSearch bool) {
 				})
 			}
 			u.progMu.Lock()
-			u.stage, u.step = "Reading AppData folders...", 1
+			u.stage, u.step = tr("scan.app"), 1
 			u.progMu.Unlock()
 			u.postProgress()
 			report := func(p Progress) {
@@ -932,7 +937,7 @@ func (u *winUI) startScan(forceSearch bool) {
 			result = Scan(appRoots, inv, stop, report, ReadProduct)
 			if !stop.Load() {
 				u.progMu.Lock()
-				u.stage, u.step = "Reading Program Files folders...", 2
+				u.stage, u.step = tr("scan.program"), 2
 				u.prog = Progress{}
 				u.progMu.Unlock()
 				u.postProgress()
@@ -962,11 +967,11 @@ func (u *winUI) finishScan() {
 	u.now = time.Now()
 	switch {
 	case errText != "":
-		u.msg, u.msgErr = "The scan stopped because of an error: "+errText, true
+		u.msg, u.msgErr = tr("scan.error", errText), true
 	case canceled:
-		u.msg, u.msgErr = "Scan stopped. The list shows only the folders that finished.", false
+		u.msg, u.msgErr = tr("scan.stopped"), false
 	case len(result) == 0:
-		u.msg, u.msgErr = "FolderTrace couldn't find any AppData folders to read.", true
+		u.msg, u.msgErr = tr("scan.none"), true
 	}
 	u.allApp, u.allProg = result, progs
 	ApplyUseMarks(u.allApp, u.uses, u.now)
@@ -1046,11 +1051,11 @@ func (u *winUI) openLink(url string) {
 	}
 	switch {
 	case strings.HasPrefix(url, "mailto:"):
-		u.setMsg("Windows couldn't open an email app. You can write to "+SupportEmail+".", true)
+		u.setMsg(tr("error.mail", SupportEmail), true)
 	case strings.HasPrefix(url, "ms-windows-store:"):
-		u.setMsg("Windows couldn't open the Microsoft Store. You can rate FolderTrace on its Store page.", true)
+		u.setMsg(tr("error.store"), true)
 	default:
-		u.setMsg("Windows couldn't open your browser. The page is "+url, true)
+		u.setMsg(tr("error.browser", url), true)
 	}
 }
 
@@ -1075,13 +1080,13 @@ func (u *winUI) toggleUseThis() {
 	u.rebuildView()
 	u.afterToggle()
 	if saveErr != nil {
-		u.setMsg("Your mark couldn't be saved: "+saveErr.Error(), true)
+		u.setMsg(tr("error.mark", saveErr.Error()), true)
 	} else if f.UserSaid && u.selected() != f {
-		label := f.Owner
+		label := f.ownerText()
 		if !f.Identified {
-			label = f.Rel
+			label = f.displayRel()
 		}
-		u.setMsg("Marked \""+label+"\" as In use. You'll find it under Everything.", false)
+		u.setMsg(tr("mark.done", label), false)
 	}
 }
 
@@ -1091,9 +1096,9 @@ func (u *winUI) sendFeedback() {
 		u.openLink(FeedbackURL)
 	case feedbackCopyEmail:
 		if u.copyPath(SupportEmail) {
-			u.setMsg("Copied "+SupportEmail+". Paste it into your email app.", false)
+			u.setMsg(tr("copy.mail", SupportEmail), false)
 		} else {
-			u.setMsg("Couldn't copy "+SupportEmail+". Another app may be using the clipboard.", true)
+			u.setMsg(tr("error.copyMail", SupportEmail), true)
 		}
 	case feedbackMailApp:
 		u.openLink(FeedbackMailto())
@@ -1117,19 +1122,19 @@ func (u *winUI) askForReviewOnce() {
 
 func (u *winUI) openFolder(f *Folder) {
 	if _, err := os.Stat(f.Path); err != nil {
-		u.setMsg("That folder is no longer there. Choose Scan again to refresh the list.", true)
+		u.setMsg(tr("error.missing"), true)
 		return
 	}
 	r, _, _ := procShellExecuteW.Call(u.hwnd, uintptr(unsafe.Pointer(wstr("open"))), uintptr(unsafe.Pointer(wstr(f.Path))), 0, 0, 1)
 	if r <= 32 {
-		u.setMsg("Windows couldn't open that folder.", true)
+		u.setMsg(tr("error.open"), true)
 	}
 }
 
 func (u *winUI) saveDialog() (string, bool) {
 	buf := make([]uint16, 1024)
-	copyUTF16(buf, "FolderTrace report.csv")
-	filter, _ := syscall.UTF16FromString("CSV report (*.csv)\x01*.csv\x01")
+	copyUTF16(buf, tr("report.file"))
+	filter, _ := syscall.UTF16FromString(tr("report.filter") + "\x01*.csv\x01")
 	for i := range filter {
 		if filter[i] == 1 {
 			filter[i] = 0
@@ -1137,7 +1142,7 @@ func (u *winUI) saveDialog() (string, bool) {
 	}
 	filter = append(filter, 0)
 	ofn := openFileName{hwndOwner: u.hwnd, lpstrFilter: &filter[0], nFilterIndex: 1, lpstrFile: &buf[0], nMaxFile: uint32(len(buf)),
-		lpstrTitle: wstr("Save report"), lpstrDefExt: wstr("csv"), Flags: 0x2 | 0x8 | 0x800}
+		lpstrTitle: wstr(tr("report.title")), lpstrDefExt: wstr("csv"), Flags: 0x2 | 0x8 | 0x800}
 	ofn.lStructSize = uint32(unsafe.Sizeof(ofn))
 	r, _, _ := procGetSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	return syscall.UTF16ToString(buf), r != 0
@@ -1145,7 +1150,7 @@ func (u *winUI) saveDialog() (string, bool) {
 
 func (u *winUI) saveMarks() {
 	if err := SaveMarks(u.dataDir, u.marks); err != nil {
-		u.setMsg("Your check couldn't be saved: "+err.Error(), true)
+		u.setMsg(tr("error.check", err.Error()), true)
 	}
 }
 
@@ -1208,6 +1213,14 @@ func (u *winUI) setFilter(id int) {
 }
 
 func (u *winUI) onCommand(id int) {
+	if id >= languageMenuID && id <= languageMenuID+len(languages) {
+		choice := "auto"
+		if id != languageMenuID {
+			choice = languages[id-languageMenuID-1].Tag
+		}
+		u.changeLanguage(choice)
+		return
+	}
 	switch id {
 	case 2: // Esc
 		_, _, _ = procSetWindowTextW.Call(u.search, uintptr(unsafe.Pointer(wstr(""))))
@@ -1229,21 +1242,21 @@ func (u *winUI) onCommand(id int) {
 		if u.stop != nil {
 			u.stop.Store(true)
 			u.progMu.Lock()
-			u.stage = "Stopping..."
+			u.stage = tr("scan.stopping")
 			u.progMu.Unlock()
 			u.invalidateAll()
 		}
 	case idSave:
 		both := append(append([]*Folder{}, u.allApp...), u.allProg...)
 		if len(both) == 0 {
-			u.setMsg("There's nothing to save yet.", true)
+			u.setMsg(tr("report.none"), true)
 			return
 		}
 		if path, ok := u.saveDialog(); ok {
 			if err := os.WriteFile(path, ReportCSV(both, u.marks, u.now), 0o644); err != nil {
-				u.setMsg("The report couldn't be saved: "+err.Error(), true)
+				u.setMsg(tr("error.save", err.Error()), true)
 			} else {
-				u.setMsg("Report saved to "+path, false)
+				u.setMsg(tr("report.saved", path), false)
 			}
 		}
 	case idOpen:
@@ -1276,9 +1289,9 @@ func (u *winUI) onCommand(id int) {
 	case idCopy:
 		if f := u.selected(); f != nil {
 			if u.copyPath(f.Path) {
-				u.setMsg("Path copied.", false)
+				u.setMsg(tr("copy.path"), false)
 			} else {
-				u.setMsg("The path couldn't be copied. Another app may be using the clipboard.", true)
+				u.setMsg(tr("error.clipboard"), true)
 			}
 		}
 	case idRight:
@@ -1290,8 +1303,8 @@ func (u *winUI) onCommand(id int) {
 
 // toggle checks or unchecks one folder. Windows' own folders can't be checked.
 func (u *winUI) toggle(f *Folder) {
-	if f.Verdict == VerdictWindows {
-		u.setMsg("Windows and shared folders can't be removed from here.", true)
+	if !f.canRemove() {
+		u.setMsg(tr("error.shared"), true)
 		return
 	}
 	if u.checked[f.Path] {
@@ -1306,12 +1319,12 @@ func (u *winUI) toggle(f *Folder) {
 func (u *winUI) toggleAll() {
 	all := true
 	for _, f := range u.view {
-		if f.Verdict != VerdictWindows && !u.checked[f.Path] {
+		if f.canRemove() && !u.checked[f.Path] {
 			all = false
 		}
 	}
 	for _, f := range u.view {
-		if f.Verdict == VerdictWindows {
+		if !f.canRemove() {
 			continue
 		}
 		if all {
@@ -1337,7 +1350,7 @@ func (u *winUI) sortBy(col int) {
 func (u *winUI) checkedFolders() []*Folder {
 	var out []*Folder
 	for _, f := range append(append([]*Folder{}, u.allApp...), u.allProg...) {
-		if u.checked[f.Path] {
+		if f.canRemove() && u.checked[f.Path] {
 			out = append(out, f)
 		}
 	}
@@ -1351,7 +1364,8 @@ func (u *winUI) afterToggle() {
 		size += f.Size
 	}
 	c := u.controls[idDelete]
-	c.text = fmt.Sprintf("Delete checked (%d, %s)", len(picked), FormatSize(size))
+	c.text = tr("delete.count", len(picked), FormatSize(size))
+	_, _, _ = procSetWindowTextW.Call(c.hwnd, uintptr(unsafe.Pointer(wstr(c.text))))
 	if n := len(u.view); n > 0 {
 		send(u.list, lvmRedrawItems, 0, uintptr(n-1))
 	}
@@ -1381,29 +1395,29 @@ func (u *winUI) deleteChecked() {
 			progs++
 		}
 	}
-	text := fmt.Sprintf("Move %d folders (%s) to the Recycle Bin?", len(picked), FormatSize(size))
+	text := tr("delete.many", len(picked), FormatSize(size))
 	if len(picked) == 1 {
-		text = fmt.Sprintf("Move %s (%s) to the Recycle Bin?", picked[0].Rel, FormatSize(size))
+		text = tr("delete.one", picked[0].Rel, FormatSize(size))
 	}
 	var warn []string
 	if inUse > 0 {
-		warn = append(warn, fmt.Sprintf("%d of them belong to programs that are still installed. Those programs may break or lose settings.", inUse))
+		warn = append(warn, plural("delete.installed", inUse, inUse))
 	}
 	if saves > 0 {
-		warn = append(warn, fmt.Sprintf("%d may hold game saves or sign-ins.", saves))
+		warn = append(warn, tr("delete.saves", saves))
 	}
 	if progs > 0 {
-		warn = append(warn, "Program Files folders need administrator permission, so Windows may ask.")
+		warn = append(warn, tr("delete.admin"))
 	}
 	if len(warn) > 0 {
 		text += "\n\n" + strings.Join(warn, "\n")
 	}
 	if len(picked) == 1 {
-		text += "\n\nYou can put it back from the Recycle Bin."
+		text += "\n\n" + tr("delete.restore.one")
 	} else {
-		text += "\n\nYou can put them back from the Recycle Bin."
+		text += "\n\n" + tr("delete.restore.other")
 	}
-	r, _, _ := procMessageBoxW.Call(u.hwnd, uintptr(unsafe.Pointer(wstr(text))), uintptr(unsafe.Pointer(wstr("Delete checked folders"))), 0x1|0x30|0x100)
+	r, _, _ := procMessageBoxW.Call(u.hwnd, uintptr(unsafe.Pointer(wstr(text))), uintptr(unsafe.Pointer(wstr(tr("delete.title")))), 0x1|0x30|0x100)
 	if r != 1 { // OK
 		return
 	}
@@ -1412,7 +1426,7 @@ func (u *winUI) deleteChecked() {
 	removed := 0
 	gone := map[*Folder]bool{}
 	for _, f := range picked {
-		if f.Loose || f.Verdict == VerdictWindows {
+		if !f.canRemove() {
 			continue
 		}
 		res, why := recycle(u.hwnd, f.Path, f.Size)
@@ -1432,7 +1446,7 @@ func (u *winUI) deleteChecked() {
 			gone[f] = true
 			done.missing = append(done.missing, f.Rel)
 		case recycleRefused:
-			done.refused = append(done.refused, f.Rel+" ("+why+")")
+			done.refused = append(done.refused, tr("delete.refusal", f.Rel, why))
 		case recycleCanceled:
 			done.canceled = true
 		default:
@@ -1486,27 +1500,33 @@ func (u *winUI) showMenu() {
 		}
 		_, _, _ = procAppendMenuW.Call(menu, flags, uintptr(id), uintptr(unsafe.Pointer(wstr(text))))
 	}
-	add(idSave, "Save report...")
+	add(idSave, tr("menu.save"))
 	if u.selected() != nil {
-		add(idCopy, "Copy folder path")
-		add(idLookup, "Look it up on the web")
+		add(idCopy, tr("menu.path"))
+		add(idLookup, tr("menu.lookup"))
 	}
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
-	add(idSearchDrives, "Search all drives for programs")
-	addCheck(idSortFolder, "Sort by folder path", u.sortCol == colFolder)
+	add(idSearchDrives, tr("menu.drives"))
+	addCheck(idSortFolder, tr("menu.sort"), u.sortCol == colFolder)
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
 	mode := u.settings.Theme
 	if mode != "light" && mode != "dark" {
 		mode = "auto"
 	}
-	addCheck(idThemeAuto, "Theme: Match Windows", mode == "auto")
-	addCheck(idThemeLight, "Theme: Light", mode == "light")
-	addCheck(idThemeDark, "Theme: Dark", mode == "dark")
-	addCheck(idThemeDim, "Dim the color", u.settings.Dim)
+	addCheck(idThemeAuto, tr("theme.auto"), mode == "auto")
+	addCheck(idThemeLight, tr("theme.light"), mode == "light")
+	addCheck(idThemeDark, tr("theme.dark"), mode == "dark")
+	addCheck(idThemeDim, tr("theme.dim"), u.settings.Dim)
+	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0)
+	choice := languageChoice(u.settings.Language)
+	addCheck(languageMenuID, tr("language.auto"), choice == "auto")
+	for i, lang := range languages {
+		addCheck(languageMenuID+1+i, lang.Name, choice == lang.Tag)
+	}
 	_, _, _ = procAppendMenuW.Call(menu, 0x800, 0, 0) // separator
-	add(idRate, "Rate && review FolderTrace")
-	add(idFeedback, "Send feedback")
-	add(idMoreApps, "More from Second Shift Software")
+	add(idRate, tr("menu.rate"))
+	add(idFeedback, tr("menu.feedback"))
+	add(idMoreApps, tr("menu.more"))
 	var rc winRect
 	_, _, _ = procGetWindowRect.Call(u.controls[idMore].hwnd, uintptr(unsafe.Pointer(&rc)))
 	cmd, _, _ := procTrackPopupMenu.Call(menu, 0x100|0x8, uintptr(rc.r), uintptr(rc.b), 0, u.hwnd, 0)
@@ -1518,7 +1538,7 @@ func (u *winUI) showMenu() {
 func (u *winUI) cellText(f *Folder, col int) string {
 	switch col {
 	case colPick:
-		if f.Verdict == VerdictWindows {
+		if !f.canRemove() {
 			return ""
 		}
 		if u.checked[f.Path] {
@@ -1526,14 +1546,14 @@ func (u *winUI) cellText(f *Folder, col int) string {
 		}
 		return "☐"
 	case colFolder:
-		return f.Rel
+		return f.displayRel()
 	case colOwner:
-		return f.Owner
+		return f.ownerText()
 	case colStatus:
 		if f.UserSaid {
-			return "In use (you said)"
+			return tr("status.marked")
 		}
-		return f.Verdict.String()
+		return f.Verdict.display()
 	case colSize:
 		return FormatSize(f.Size)
 	case colChanged:

@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 0.5.0 (not released yet)
+
+- **FolderTrace now speaks Simplified Chinese.** It follows your Windows display language. Open the ••• menu to choose Automatic, English or 简体中文. Changing the display language starts a new scan.
+- Search for app types in Chinese or English when using Chinese. Saved reports keep their English headings, status, confidence and kind names. Reasons and advice follow your language choice.
+- FolderTrace skips its own settings folder when scanning AppData.
+
 ## 0.4.0 (not released yet)
 
 - **Folders say what kind of app they belong to,** such as Tools (Python), Web browser or Game (Unity). The tag sits beside the name on the folder's card, search finds it, and the CSV report has a Kind column. It comes from what's inside the folder, a trimmed copy of Microsoft's public winget app list that's built in, and what programs say about themselves. Clear contents are enough alone. Anything weaker needs a second clue, and when clues disagree there's no tag.

@@ -1,8 +1,11 @@
 package main
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
-var Version = "0.4.0"
+var Version = "0.5.0"
 
 // Links FolderTrace opens when the person picks them. The app itself sends nothing.
 const (
@@ -16,8 +19,8 @@ const (
 // FeedbackMailto opens a new email to support with the app and version in the subject.
 // Nothing else goes in it: no folder names, no paths.
 func FeedbackMailto() string {
-	subject := "FolderTrace " + Version + " feedback"
-	return "mailto:" + SupportEmail + "?subject=" + strings.ReplaceAll(subject, " ", "%20")
+	subject := tr("feedback.subject", Version)
+	return "mailto:" + SupportEmail + "?subject=" + strings.ReplaceAll(url.QueryEscape(subject), "+", "%20")
 }
 
 func main() {
